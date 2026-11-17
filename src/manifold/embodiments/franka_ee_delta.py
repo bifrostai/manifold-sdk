@@ -13,6 +13,8 @@ from manifold.core.embodiment import (
     EEActionSpace,
     EEObservationSpec,
     Embodiment,
+    EndEffector,
+    EndEffectorType,
     GripperObservationSpec,
     Proprioception,
 )
@@ -38,4 +40,5 @@ FRANKA_EE_DELTA = Embodiment(
             gripper=GripperObservationSpec(dim=2),
         ),
     ),
+    end_effectors=(EndEffector(name="0", end_effector_type=EndEffectorType.GRIPPER),),
 )

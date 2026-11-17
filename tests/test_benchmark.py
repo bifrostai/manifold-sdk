@@ -18,6 +18,8 @@ from manifold.core import (
     Compatibility,
     EEActionSpace,
     Embodiment,
+    EndEffector,
+    EndEffectorType,
     GpuArchitecture,
     GripperFormat,
     JointActionSpace,
@@ -28,6 +30,7 @@ from manifold.core import (
     check_compatibility,
 )
 from manifold.core.names import CameraName, EmbodimentName
+from manifold.embodiments import FRANKA_EE_DELTA
 from tests._benchmarks import TABLETOP
 
 # The range of robosuite's OSC controller for an axis-angle action with a gripper.
@@ -158,6 +161,57 @@ def test_gpu_architectures_must_be_a_nonempty_list_of_listed_architectures(
 def test_a_repeated_gpu_architecture_is_kept_once():
     benchmark = _tabletop_with_gpu_architectures(["sm_86", "compute_86", "sm_86"])
     assert benchmark.gpu_architectures == (GpuArchitecture.SM_86, GpuArchitecture.COMPUTE_86)
+
+
+def _franka_with_end_effectors(end_effectors: object) -> Embodiment:
+    return Embodiment.model_validate(
+        {**FRANKA_EE_DELTA.model_dump(mode="json"), "end_effectors": end_effectors}
+    )
+
+
+def test_an_embodiment_declares_no_end_effectors_by_default():
+    embodiment = Embodiment(
+        name=FRANKA_EE_DELTA.name,
+        action=FRANKA_EE_DELTA.action,
+        proprioception=FRANKA_EE_DELTA.proprioception,
+    )
+
+    assert embodiment.end_effectors is None
+    assert embodiment.model_dump(mode="json")["end_effectors"] is None
+
+
+def test_end_effectors_round_trip_through_json():
+    embodiment = _franka_with_end_effectors(
+        [
+            {"name": "left", "end_effector_type": "hand"},
+            {"name": "right", "end_effector_type": "hand"},
+        ]
+    )
+    assert embodiment.end_effectors == (
+        EndEffector(name="left", end_effector_type=EndEffectorType.HAND),
+        EndEffector(name="right", end_effector_type=EndEffectorType.HAND),
+    )
+    assert Embodiment.model_validate_json(embodiment.model_dump_json()) == embodiment
+
+
+def test_an_empty_list_declares_a_robot_without_end_effectors():
+    assert _franka_with_end_effectors([]).end_effectors == ()
+
+
+@pytest.mark.parametrize(
+    "end_effectors",
+    [
+        [{"name": "left", "end_effector_type": "suction"}],
+        [{"name": "", "end_effector_type": "gripper"}],
+        [
+            {"name": "arm", "end_effector_type": "gripper"},
+            {"name": "arm", "end_effector_type": "hand"},
+        ],
+    ],
+)
+def test_end_effectors_need_a_listed_type_and_distinct_names(end_effectors):
+    with pytest.raises(ValidationError):
+        _franka_with_end_effectors(end_effectors)
 
 
 def test_pairing_does_not_compare_the_gpu_architectures():

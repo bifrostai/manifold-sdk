@@ -60,6 +60,8 @@ from manifold.core.conventions import Frame, GripperFormat, RotationFormat
 from manifold.core.embodiment import (
     EEObservationSpec,
     Embodiment,
+    EndEffector,
+    EndEffectorType,
     JointActionSpace,
     JointObservationSpec,
     Proprioception,
@@ -80,4 +82,5 @@ DROID_JOINT_ABSOLUTE = Embodiment(
         # value the way robosuite's parallel-jaw Franka does.
         ee_pose=EEObservationSpec(rotation=RotationFormat.QUATERNION, frame=Frame.WORLD),
     ),
+    end_effectors=(EndEffector(name="0", end_effector_type=EndEffectorType.GRIPPER),),
 )
