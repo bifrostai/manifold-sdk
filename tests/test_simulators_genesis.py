@@ -14,8 +14,14 @@ from manifold.benchmark.simulators.genesis import (
     BenchmarkGenesisSimulatorConfig,
     GenesisSimulator,
 )
+from manifold.core.embodiment.robot import Robot, compose
+from manifold.embodiments.parts import GENESIS_FRANKA_ARM, GENESIS_FRANKA_GRIPPER
 from manifold.replay import ReplaySceneBodyRole
 from tests.test_benchmark_runtime import _raw_config
+
+_FRANKA = Robot(arm=GENESIS_FRANKA_ARM, end_effector=GENESIS_FRANKA_GRIPPER)
+TWO_FRANKAS = compose(_FRANKA, _FRANKA)
+
 
 _CONFIG = BenchmarkGenesisSimulatorConfig(
     name="genesis",
@@ -426,7 +432,7 @@ def test_make_simulator_gives_a_genesis_simulator_the_configs_finger_pads():
 
 
 def _two_arm_scene(contacts: dict[str, np.ndarray] | None = None) -> SimpleNamespace:
-    """The scene with a second arm, links 11 to 14, and both arms in a list of agents."""
+    """The scene with a second arm, links 11 to 14 and 16, and both arms in a list of agents."""
     env = _scene(contacts)
     task_env = env.gym_env.unwrapped
     first = task_env.agent.robot
@@ -437,6 +443,7 @@ def _two_arm_scene(contacts: dict[str, np.ndarray] | None = None) -> SimpleNames
             _link(12, "link1"),
             _link(13, "hand"),
             _link(14, "left_finger"),
+            _link(16, "right_finger"),
         ],
     )
     joints = {"joint1": [0], "finger_joint1": [1], "finger_joint2": [2]}
@@ -445,9 +452,9 @@ def _two_arm_scene(contacts: dict[str, np.ndarray] | None = None) -> SimpleNames
     second.get_dofs_velocity = lambda: np.array([0.0, 0.0, 0.0])
     second.get_dofs_control_force = lambda: np.array([3.0, 0.0, 0.0])
     task_env.scene.rigid_solver.entities.append(second)
-    positions = np.arange(48, dtype=np.float64).reshape(16, 3)
+    positions = np.arange(51, dtype=np.float64).reshape(17, 3)
     task_env.scene.rigid_solver.get_links_pos = lambda: positions
-    task_env.scene.rigid_solver.get_links_quat = lambda: np.tile([1.0, 0.0, 0.0, 0.0], (16, 1))
+    task_env.scene.rigid_solver.get_links_quat = lambda: np.tile([1.0, 0.0, 0.0, 0.0], (17, 1))
     task_env.agent = SimpleNamespace(
         robot=None, agents=[SimpleNamespace(robot=first), SimpleNamespace(robot=second)]
     )
@@ -469,8 +476,18 @@ _TWO_ARMS = _CONFIG.model_copy(
 )
 
 
+def _two_arm_benchmark(simulator: BenchmarkGenesisSimulatorConfig) -> BenchmarkConfig:
+    """A benchmark config of two Pandas on `simulator`, with a pair of pads for each gripper."""
+    raw = _raw_config({"type": "single"})
+    raw["spec"] = raw["spec"] | {"embodiment": TWO_FRANKAS.model_dump(mode="json")}
+    raw["simulator"] = simulator.model_dump(mode="json")
+    pads = (*_PADS, "left_finger_1", "right_finger_1")
+    raw["replay"]["finger_pads"] = [{"body": pad, "offset": [0.0, 0.0, 0.0]} for pad in pads]
+    return BenchmarkConfig.model_validate(raw)
+
+
 def test_each_link_of_a_second_robot_is_a_body_named_with_its_robots_suffix():
-    simulator = GenesisSimulator(_TWO_ARMS, _benchmark(("left_finger", "left_finger_1"), _TWO_ARMS))
+    simulator = GenesisSimulator(_TWO_ARMS, _two_arm_benchmark(_TWO_ARMS))
     simulator.attach(_two_arm_scene(), [0])
 
     bodies = {body.name: body for body in simulator.replay_bodies(0)}
@@ -485,7 +502,7 @@ def test_the_second_robots_touches_and_pads_are_read_from_its_own_links():
         (12, 7, 1.0),
         (14, 4, 1.0),
     )
-    simulator = GenesisSimulator(_TWO_ARMS, _benchmark(("left_finger", "left_finger_1"), _TWO_ARMS))
+    simulator = GenesisSimulator(_TWO_ARMS, _two_arm_benchmark(_TWO_ARMS))
     simulator.attach(_two_arm_scene(contacts), [0])
     simulator.replay_bodies(0)
 
@@ -493,7 +510,7 @@ def test_the_second_robots_touches_and_pads_are_read_from_its_own_links():
 
 
 def test_the_readings_of_a_second_robot_end_in_its_suffix():
-    simulator = GenesisSimulator(_TWO_ARMS, _benchmark(_PADS, _TWO_ARMS))
+    simulator = GenesisSimulator(_TWO_ARMS, _two_arm_benchmark(_TWO_ARMS))
     simulator.attach(_two_arm_scene(), [0])
     simulator.replay_bodies(0)
 
@@ -506,7 +523,7 @@ def test_the_readings_of_a_second_robot_end_in_its_suffix():
 def test_a_touch_link_that_a_second_robot_lacks_stops_the_episode():
     other = _TWO_ARMS.other_robots[0].model_copy(update={"touch_links": {"wrist": "arm"}})
     config = _TWO_ARMS.model_copy(update={"other_robots": (other,)})
-    simulator = GenesisSimulator(config, _benchmark(_PADS, config))
+    simulator = GenesisSimulator(config, _two_arm_benchmark(config))
     simulator.attach(_two_arm_scene(), [0])
 
     with pytest.raises(ValueError, match=r"agent\.agents\.1\.robot has no link wrist"):
