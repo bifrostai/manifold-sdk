@@ -186,6 +186,7 @@ def test_the_config_of_an_embodiment_takes_its_replay_and_simulator_values():
         "gripper_joints": ("finger_joint1", "finger_joint2"),
         "robot": "agents.1.robot",
         "touch_links": {"hand": "gripper", "link7": "arm"},
+        "other_robots": (),
     }
     assert ee.embodiments is None
     assert arm.simulator == config.simulator
