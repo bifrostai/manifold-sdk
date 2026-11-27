@@ -10,6 +10,7 @@ reports the results of the task.
 
 from __future__ import annotations
 
+import json
 import logging
 import socket
 from collections import deque
@@ -39,6 +40,8 @@ from manifold.wire import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from manifold.benchmark._live_view import LiveViewPublisher
     from manifold.benchmark._service import ResetResult, Service
     from manifold.benchmark._worker import WorkerSession, WorkerTask
@@ -89,12 +92,32 @@ def _parse_policy_address(url: str) -> tuple[str, int]:
     return host, int(port)
 
 
-def request_policy_cameras(address: str) -> frozenset[str] | None:
-    """Ask the policy at `address` for its signature, and return the cameras that it reads.
+def _signature_cameras(signature: dict[str, Any]) -> frozenset[str]:
+    return frozenset(camera["name"] for camera in signature["cameras"])
+
+
+def robot_key(embodiment: Mapping[str, Any]) -> str:
+    """The key of a robot in `request_policy_cameras`: its action and its proprioception.
+
+    `embodiment` is an embodiment, or a pairing's robot in a SIGNATURE reply, as JSON.
+    The key leaves out the name, because a benchmark and a policy may name one robot
+    differently.
+    """
+    robot = {"action": embodiment["action"], "proprioception": embodiment["proprioception"]}
+    return json.dumps(robot, sort_keys=True)
+
+
+def request_policy_cameras(address: str) -> dict[str, frozenset[str]] | None:
+    """Ask the policy at `address` for its signatures, and return the cameras that they read.
 
     The benchmark asks before it builds its scene, so that it builds only those cameras.
-    The function returns None when the policy closes the connection, as a policy on an
-    SDK older than GET_SIGNATURE does.
+    The result maps the `robot_key` of each robot that the policy pairs with to the
+    cameras of its signature. The camera names stay strings, because a newer policy may
+    read a camera that this SDK does not list.
+
+    The function returns None when the reply has no `signatures`, as the reply of a
+    policy on an older SDK does not, and when the policy closes the connection, as a
+    policy on an SDK older than GET_SIGNATURE does.
 
     Raises:
         RuntimeError: If the policy replies with a frame other than SIGNATURE.
@@ -110,9 +133,12 @@ def request_policy_cameras(address: str) -> frozenset[str] | None:
         raise RuntimeError(
             f"policy replied to GET_SIGNATURE with {reply.get('type')!r}, not a signature"
         )
-    # The names stay strings, because a newer policy may read a camera that this SDK
-    # does not list.
-    return frozenset(camera["name"] for camera in reply["payload"]["signature"]["cameras"])
+    signatures = reply["payload"].get("signatures")
+    if signatures is None:
+        return None
+    return {
+        robot_key(paired["robot"]): _signature_cameras(paired["signature"]) for paired in signatures
+    }
 
 
 class _ClientPolicyConnection:

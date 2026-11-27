@@ -2,19 +2,44 @@
 
 from __future__ import annotations
 
+import socket
+import threading
 import types
-from typing import Any
+from types import ModuleType
+from typing import Any, cast
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
 from manifold.benchmark import BenchmarkConfig, ResetResult, StepResult, _client
-from manifold.benchmark._client import _ClientPolicyConnection
+from manifold.benchmark.__main__ import _render_only_policy_cameras
+from manifold.benchmark._client import (
+    Client,
+    _ClientPolicyConnection,
+    request_policy_cameras,
+    robot_key,
+)
 from manifold.benchmark._service import make_service
+from manifold.benchmark.hooks import _fill_optional_hooks
 from manifold.benchmark.simulators.genesis import GenesisSimulator
 from manifold.core.benchmark import Benchmark
+from manifold.core.embodiment.robot import Robot, compose
+from manifold.core.names import CameraName
+from manifold.core.pipeline import Pipeline
+from manifold.core.policy import PolicySignature
+from manifold.core.sensor import Camera, Mount
+from manifold.core.values import Action, Observation
+from manifold.embodiments.parts import GENESIS_FRANKA_ARM, GENESIS_FRANKA_GRIPPER
+from manifold.recipes import (
+    Pairing,
+    launch_server,
+    read_pairings,
+    serve,
+)
 from manifold.replay import EpisodeStartedEvent, read_replay_log
-from manifold.wire import FrameType
+from manifold.sensors import agentview, wrist
+from manifold.wire import FrameChannel, FrameType
 from tests._robots import FRANKA_EE_DELTA, FRANKA_JOINT_ABSOLUTE
 from tests.test_benchmark_runtime import (
     _LOGGER,
@@ -25,6 +50,16 @@ from tests.test_benchmark_runtime import (
     _Session,
     _task,
 )
+
+
+def _key(robot) -> str:
+    """The key under which `request_policy_cameras` lists `robot`."""
+    return robot_key(robot.model_dump(mode="json"))
+
+
+_FRANKA = Robot(arm=GENESIS_FRANKA_ARM, end_effector=GENESIS_FRANKA_GRIPPER)
+TWO_FRANKAS = compose(_FRANKA, _FRANKA)
+
 
 _GENESIS = {
     "name": "genesis",
@@ -497,3 +532,393 @@ def test_the_service_attaches_the_simulator_of_each_embodiment_with_its_own_valu
         (id(arm), (0,)),
         (id(ee), (0,)),
     }
+
+
+# Each embodiment renders only the cameras that its pairing reads.
+
+
+def _camera_config() -> BenchmarkConfig:
+    """Two embodiments that each publish the agentview, the wrist and a right shoulder."""
+    cameras = [
+        {"name": "agentview", "shape": [4, 4, 3]},
+        {"name": "wrist", "shape": [4, 4, 3]},
+        {"name": "over_shoulder_right", "shape": [4, 4, 3]},
+    ]
+    raw = _raw_config({"type": "single"})
+    raw["spec"] = _spec([_arm_entry() | {"sensors": cameras}, _ee_entry() | {"sensors": cameras}])
+    return BenchmarkConfig.model_validate(raw)
+
+
+def _rendered(
+    config: BenchmarkConfig, reply: dict[str, frozenset[str]] | None, monkeypatch
+) -> list[list[str]]:
+    """The cameras that each embodiment renders after the policy sends `reply`."""
+    monkeypatch.setattr("manifold.benchmark.__main__.request_policy_cameras", lambda address: reply)
+    spec = _render_only_policy_cameras(config, "ws://policy:1").spec
+    return [
+        [str(sensor.name) for sensor in spec.for_embodiment(name).sensors]
+        for name in spec.embodiment_names
+    ]
+
+
+_ALL = ["agentview", "wrist", "over_shoulder_right"]
+
+
+def test_each_embodiment_renders_the_cameras_of_its_pairing_and_the_replay(monkeypatch):
+    reply = {
+        _key(FRANKA_JOINT_ABSOLUTE): frozenset({"agentview"}),
+        _key(FRANKA_EE_DELTA): frozenset({"wrist"}),
+    }
+
+    assert _rendered(_camera_config(), reply, monkeypatch) == [
+        ["agentview"],
+        ["agentview", "wrist"],
+    ]
+
+
+def test_each_embodiment_keeps_the_cameras_of_its_own_replay(monkeypatch):
+    cameras = [sensor.model_dump(mode="json") for sensor in _camera_config().spec.sensors]
+    raw = _raw_config({"type": "single"})
+    raw["spec"] = _spec([_arm_entry() | {"sensors": cameras}, _ee_entry() | {"sensors": cameras}])
+    raw["embodiments"] = {
+        "franka_ee_delta": {
+            "replay": {"cameras": ["agentview", "over_shoulder_right"]},
+            "simulator": {},
+        }
+    }
+    config = BenchmarkConfig.model_validate(raw)
+    reply = {
+        _key(FRANKA_JOINT_ABSOLUTE): frozenset({"agentview"}),
+        _key(FRANKA_EE_DELTA): frozenset({"wrist"}),
+    }
+
+    assert _rendered(config, reply, monkeypatch) == [["agentview"], _ALL]
+
+
+def test_an_embodiment_that_no_signature_pairs_with_renders_every_camera(monkeypatch):
+    reply = {_key(FRANKA_EE_DELTA): frozenset({"wrist"})}
+
+    assert _rendered(_camera_config(), reply, monkeypatch) == [_ALL, ["agentview", "wrist"]]
+
+
+def test_a_spec_of_one_robot_renders_the_cameras_of_its_pairing_or_else_every_camera(
+    monkeypatch,
+):
+    raw = _raw_config({"type": "single"})
+    raw["spec"] = _spec([_arm_entry() | {"sensors": _camera_config().spec.sensors}]) | {
+        "embodiments": None
+    }
+    config = BenchmarkConfig.model_validate(raw)
+    paired = {_key(FRANKA_JOINT_ABSOLUTE): frozenset({"over_shoulder_right"})}
+
+    assert _rendered(config, paired, monkeypatch) == [["agentview", "over_shoulder_right"]]
+    assert _rendered(config, {}, monkeypatch) == [_ALL]
+
+
+def test_with_embodiment_sensors_keeps_the_top_level_equal_to_the_first_entry():
+    spec = _camera_config().spec
+
+    narrowed = spec.with_embodiment_sensors({"franka_joint_absolute": {CameraName.WRIST}})
+
+    assert [str(sensor.name) for sensor in narrowed.sensors] == ["wrist"]
+    assert narrowed.for_embodiment("franka_joint_absolute").sensors == narrowed.sensors
+    assert narrowed.for_embodiment("franka_ee_delta").sensors == spec.sensors
+
+
+def test_the_signature_reply_lists_the_cameras_of_every_signature_at_the_top_level():
+    arm = PolicySignature(
+        action_space=FRANKA_EE_DELTA.action, cameras=[agentview((8, 8, 3))], instruction=False
+    )
+    both = arm.model_copy(update={"cameras": [agentview((8, 8, 3)), wrist((8, 8, 3))]})
+    endpoint = types.SimpleNamespace(signature=arm, session=None)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    listening = threading.Event()
+    threading.Thread(
+        target=serve,
+        args=(endpoint,),
+        kwargs={
+            "port": port,
+            "signatures": [(FRANKA_JOINT_ABSOLUTE, arm), (FRANKA_EE_DELTA, both)],
+            "on_event": lambda event: event.startswith("listening on") and listening.set(),
+        },
+        daemon=True,
+    ).start()
+    assert listening.wait(timeout=5), "the server never bound its port"
+
+    # A benchmark on an older SDK reads only `signature`.
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        channel = FrameChannel.from_socket(sock)
+        channel.send(FrameType.GET_SIGNATURE, {})
+        reply = channel.recv()
+
+    assert reply is not None
+    cameras = [camera["name"] for camera in reply["payload"]["signature"]["cameras"]]
+    assert cameras == ["agentview", "wrist"]
+
+
+# A policy server that pairs one model with each embodiment, each with its own signature.
+
+
+def _signature(benchmark: Benchmark) -> PolicySignature:
+    """A signature written out for `benchmark`'s embodiment, with the cameras it reads."""
+    embodiment = benchmark.embodiment
+    cameras = [agentview((4, 4, 3))]
+    if embodiment.name == "franka_ee_delta":
+        cameras.append(wrist((4, 4, 3)))
+    return PolicySignature(
+        action_space=embodiment.action,
+        proprioception=embodiment.proprioception,
+        cameras=cameras,
+        instruction=True,
+    )
+
+
+def test_read_pairings_reads_a_modules_pairings_or_its_one_pairing():
+    one = Pairing(cast("Any", "P"), cast("Any", "B"), Pipeline())
+    listing = cast(ModuleType, types.SimpleNamespace(__name__="listing", PAIRINGS=[one, one]))
+    single = cast(
+        ModuleType,
+        types.SimpleNamespace(__name__="single", PROFILE="P", BENCHMARK="B", PIPELINE="X"),
+    )
+    empty = cast(ModuleType, types.SimpleNamespace(__name__="empty", PAIRINGS=[]))
+
+    assert read_pairings(listing) == [one, one]
+    assert [pairing.pipeline for pairing in read_pairings(single)] == ["X"]
+    with pytest.raises(ValueError, match=r"empty\.PAIRINGS must be a non-empty list"):
+        read_pairings(empty)
+
+
+def test_the_signature_reply_leaves_out_an_embodiment_paired_with_two_signatures():
+    spec = _client_config(1).spec
+    arm, ee = _pairings(spec, spec.embodiment_names)
+    other = ee.benchmark.model_copy(update={"name": "other"})
+    port = _launch(
+        [
+            Pairing(arm.profile, arm.benchmark, Pipeline()),
+            ee,
+            Pairing(ee.profile, other, Pipeline()),
+        ]
+    )
+
+    # The pairing without its own signature checks the profile's.
+    assert request_policy_cameras(f"127.0.0.1:{port}") == {
+        _key(FRANKA_JOINT_ABSOLUTE): frozenset({"agentview"})
+    }
+
+
+class _SlicingSession:
+    """A session whose model answers with zeros as wide as the action of the observation's robot.
+
+    The joint-position robot reports `joint_pos` and takes 8 values. The end-effector
+    robot reports only `ee_pose` and takes 7.
+    """
+
+    def reset(self) -> None:
+        pass
+
+    def infer(self, observation: Observation) -> Action:
+        width = 8 if "joint_pos" in observation.state else 7
+        return Action(values=np.zeros(width, dtype=np.float32))
+
+    def close(self) -> None:
+        pass
+
+
+def _launch(pairings: list[Pairing]) -> int:
+    """Serve `pairings` on a free port in a background thread, and return the port."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    listening = threading.Event()
+    threading.Thread(
+        target=launch_server,
+        args=(pairings,),
+        kwargs={
+            "host": "127.0.0.1",
+            "port": port,
+            "on_event": lambda event: event.startswith("listening on") and listening.set(),
+        },
+        daemon=True,
+    ).start()
+    assert listening.wait(timeout=5), "the server never bound its port"
+    return port
+
+
+def _pairings(spec: Benchmark, names: tuple[str, ...]) -> list[Pairing]:
+    """A pairing for each of `names`, each with its own signature, over one loaded model."""
+    endpoint = types.SimpleNamespace(signature=_signature(spec), session=_SlicingSession)
+    profile = cast(
+        "Any",
+        types.SimpleNamespace(
+            default_weights="weights",
+            signature=_signature(spec),
+            load=lambda weights, device: endpoint,
+        ),
+    )
+    return [
+        Pairing(
+            profile,
+            spec.for_embodiment(name),
+            Pipeline(),
+            signature=_signature(spec.for_embodiment(name)),
+        )
+        for name in names
+    ]
+
+
+def _end_to_end_hooks() -> types.SimpleNamespace:
+    """Hooks whose even episodes use the joint-position robot and succeed at the second step."""
+
+    def observation(embodiment: str) -> Observation:
+        image = np.zeros((4, 4, 3), dtype=np.uint8)
+        if embodiment == "franka_joint_absolute":
+            return Observation(
+                sensors={"agentview": image},
+                state={
+                    "joint_pos": np.zeros(8, dtype=np.float32),
+                    "ee_pose": np.zeros(6, dtype=np.float32),
+                },
+            )
+        return Observation(
+            sensors={"agentview": image, "wrist": image},
+            state={"ee_pose": np.zeros(9, dtype=np.float32)},
+        )
+
+    def on_reset(config, env, task_config, episode_idx, logger):
+        env.embodiment = _by_parity(episode_idx)
+        env.steps = 0
+        return ResetResult(
+            observation(env.embodiment),
+            instruction="lift the toy",
+            task_id=task_config["task_id"],
+            attributes={},
+            events=(),
+            max_steps=None,
+            embodiment=env.embodiment,
+        )
+
+    def on_step(config, env, task_config, action, logger):
+        env.steps += 1
+        env.widths = [*getattr(env, "widths", []), len(action.values)]
+        done = env.steps == 2
+        return StepResult(observation(env.embodiment), success=done, done=done, events=())
+
+    envs: list[types.SimpleNamespace] = []
+    hooks = types.SimpleNamespace(
+        on_load=lambda config, task_config, logger: (
+            envs.append(types.SimpleNamespace()) or envs[-1]
+        ),
+        on_reset=on_reset,
+        on_step=on_step,
+        envs=envs,
+    )
+    _fill_optional_hooks(hooks)
+    return hooks
+
+
+def test_a_two_embodiment_benchmark_runs_against_a_two_pairing_server(tmp_path):
+    config = _client_config(1)
+    port = _launch(_pairings(config.spec, config.spec.embodiment_names))
+    hooks = _end_to_end_hooks()
+    session = _Session(_task(tmp_path, (0, 1)))
+    service = make_service(config, hooks)
+
+    cameras = request_policy_cameras(f"127.0.0.1:{port}")
+    service.start()
+    try:
+        Client(config, service, cast("Any", session), f"ws://127.0.0.1:{port}", None).run()
+    finally:
+        service.stop()
+
+    assert cameras == {
+        _key(FRANKA_JOINT_ABSOLUTE): frozenset({"agentview"}),
+        _key(FRANKA_EE_DELTA): frozenset({"agentview", "wrist"}),
+    }
+    ((records, _),) = session.completed
+    assert [(record.success, record.attributes["embodiment"]) for record in records] == [
+        (True, "franka_joint_absolute"),
+        (True, "franka_ee_delta"),
+    ]
+    (env,) = hooks.envs
+    assert env.widths == [8, 8, 7, 7]
+
+
+def test_a_server_without_a_pairing_for_one_embodiment_fails_the_run_at_start_up(tmp_path):
+    config = _client_config(1)
+    port = _launch(_pairings(config.spec, ("franka_joint_absolute",)))
+    hooks = _end_to_end_hooks()
+    session = _Session(_task(tmp_path, (0, 1)))
+    service = make_service(config, hooks)
+
+    service.start()
+    try:
+        with pytest.raises(RuntimeError, match="rejected the pairing with franka_ee_delta"):
+            Client(config, service, cast("Any", session), f"127.0.0.1:{port}", None).run()
+    finally:
+        service.stop()
+
+    assert hooks.envs == []
+    assert session.completed == []
+
+
+# A benchmark on an older SDK reads only the `signature` of the reply.
+
+
+class _TwoArmSession:
+    """A session whose model answers with the 14 zeros of two arms."""
+
+    def reset(self) -> None:
+        pass
+
+    def infer(self, observation: Observation) -> Action:
+        return Action(values=np.zeros(14, dtype=np.float32))
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_benchmark_that_reads_only_the_signature_pairs_with_a_two_arm_pairing():
+    arm = _client_config(1).spec.for_embodiment("franka_joint_absolute")
+    cameras = [
+        agentview((4, 4, 3)),
+        wrist((4, 4, 3)),
+        Camera(name=CameraName.RIGHT_WRIST, shape=(4, 4, 3), mount=Mount.WRIST),
+    ]
+    two_arms = Benchmark(name="ladder", embodiment=TWO_FRANKAS, sensors=cameras)
+    endpoint = types.SimpleNamespace(signature=_signature(arm), session=_TwoArmSession)
+    profile = cast(
+        "Any",
+        types.SimpleNamespace(
+            default_weights="weights",
+            signature=_signature(arm),
+            load=lambda weights, device: endpoint,
+        ),
+    )
+    two_arm_signature = PolicySignature(
+        action_space=TWO_FRANKAS.action,
+        proprioception=TWO_FRANKAS.proprioception,
+        cameras=cameras,
+        instruction=True,
+    )
+    port = _launch(
+        [
+            Pairing(profile, arm, Pipeline()),
+            Pairing(profile, two_arms, Pipeline(), signature=two_arm_signature),
+        ]
+    )
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        channel = FrameChannel.from_socket(sock)
+        channel.send(FrameType.GET_SIGNATURE, {})
+        reply = channel.recv()
+    assert reply is not None
+    read = {camera["name"] for camera in reply["payload"]["signature"]["cameras"]}
+
+    # The older benchmark renders only the cameras of `signature`, and the policy then
+    # checks the pairing on its hello.
+    narrowed = two_arms.with_sensors({CameraName(camera) for camera in read})
+    connection = _ClientPolicyConnection(f"127.0.0.1:{port}", narrowed, "raw")
+    connection.close()
+
+    assert read == {"agentview", "wrist", "right_wrist"}
