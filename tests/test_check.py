@@ -6,6 +6,7 @@ import pytest
 from manifold.adapters.action import BasePinWiden, GripperPolarityAdapter
 from manifold.adapters.observation import Rotate180Cameras
 from manifold.core import (
+    ActionRange,
     Benchmark,
     Camera,
     CameraAxes,
@@ -582,3 +583,120 @@ def test_a_benchmark_sending_the_legacy_chunk_size_of_one_still_parses() -> None
     parsed = Benchmark.model_validate_json(json.dumps(payload))
     assert parsed.embodiment.action == TABLETOP.embodiment.action
     assert "chunk_size" not in parsed.embodiment.action.model_dump()
+
+
+# The robosuite OSC scale of a seven-value end-effector action: 0.05 m and 0.5 rad a unit.
+_OSC_RANGE = ActionRange(
+    low=(-1.0,) * 7, high=(1.0,) * 7, scale=(0.05, 0.05, 0.05, 0.5, 0.5, 0.5, 1.0)
+)
+
+
+def test_a_policy_with_a_different_action_scale_is_refused() -> None:
+    benchmark = _benchmark().model_copy(update={"action_range": _OSC_RANGE})
+    metres = ActionRange(low=(-1.0,) * 7, high=(1.0,) * 7, scale=None)
+    policy = PolicySignature(action_space=_ee(), instruction=False, action_range=metres)
+    report = check_compatibility(policy, benchmark)
+    assert report.status is Compatibility.INCOMPATIBLE
+    assert report.reasons == [
+        "action scale mismatch: the policy sends values at scale (1.0, 1.0, 1.0, 1.0, "
+        "1.0, 1.0, 1.0), benchmark suite reads them at scale (0.05, 0.05, 0.05, 0.5, 0.5, "
+        "0.5, 1.0); scale the policy's output to the benchmark's units, or state the "
+        "benchmark's scale in PolicySignature.action_range if the policy already sends them"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("policy_scale", "benchmark_scale"),
+    [
+        (_OSC_RANGE.scale, _OSC_RANGE.scale),
+        ((1.0,) * 7, None),
+        ((1 / 20,) * 3 + (0.1 * 5,) * 3 + (1.0,), _OSC_RANGE.scale),
+    ],
+    ids=["the same scale", "a scale of one against none", "a computed scale"],
+)
+def test_a_policy_whose_scale_matches_the_benchmarks_pairs_without_a_warning(
+    policy_scale: tuple[float, ...] | None, benchmark_scale: tuple[float, ...] | None
+) -> None:
+    benchmark_range = ActionRange(low=(-1.0,) * 7, high=(1.0,) * 7, scale=benchmark_scale)
+    benchmark = _benchmark().model_copy(update={"action_range": benchmark_range})
+    clipped = ActionRange(low=(-0.5,) * 7, high=(0.5,) * 7, scale=policy_scale)
+    policy = PolicySignature(action_space=_ee(), instruction=False, action_range=clipped)
+    report = check_compatibility(policy, benchmark)
+    assert report.status is Compatibility.COMPATIBLE
+    assert report.warnings == []
+
+
+def test_a_benchmark_that_states_no_range_is_not_compared() -> None:
+    metres = ActionRange(low=(-1.0,) * 7, high=(1.0,) * 7, scale=None)
+    policy = PolicySignature(action_space=_ee(), instruction=False, action_range=metres)
+    report = check_compatibility(policy, _benchmark())
+    assert report.status is Compatibility.COMPATIBLE
+    assert report.warnings == []
+
+
+def test_an_unstated_policy_range_does_not_warn_for_a_benchmark_in_metres() -> None:
+    metres = ActionRange(low=(-1.0,) * 7, high=(1.0,) * 7, scale=None)
+    benchmark = _benchmark().model_copy(update={"action_range": metres})
+    policy = PolicySignature(action_space=_ee(), instruction=False)
+    report = check_compatibility(policy, benchmark)
+    assert report.status is Compatibility.COMPATIBLE
+    assert report.warnings == []
+
+
+def test_a_pipeline_that_changes_the_number_of_values_warns_rather_than_refuses() -> None:
+    benchmark = _robocasa_benchmark().model_copy(
+        update={"action_range": ActionRange(low=(-1.0,) * 12, high=(1.0,) * 12)}
+    )
+    policy = PolicySignature(
+        action_space=_panda_omron_arm(),
+        cameras=[Camera(name=CameraName.AGENTVIEW_LEFT, shape=(224, 224, 3))],
+        action_range=_OSC_RANGE,
+    )
+    report = check_compatibility(policy, benchmark, Pipeline(action=[BasePinWiden()]))
+    assert report.status is Compatibility.COMPATIBLE_VIA_PIPELINE
+    assert report.warnings == [
+        "the pipeline turns the policy's 7 action values into the benchmark's 12, "
+        "so pairing does not compare their scales"
+    ]
+
+
+def test_a_policy_action_range_has_one_entry_for_each_action_value() -> None:
+    with pytest.raises(ValueError, match="action_range has 2 values and the action space has 7"):
+        PolicySignature(action_space=_ee(), action_range=ActionRange(low=(0, 0), high=(1, 1)))
+
+
+def test_a_single_embodiment_signature_serialises_with_only_a_null_action_range_added() -> None:
+    camera = Camera(name=CameraName.AGENTVIEW, shape=(224, 224, 3))
+    policy = PolicySignature(action_space=_ee(), cameras=[camera])
+    action = {
+        "kind": "ee",
+        "rotation": "axis_angle",
+        "gripper": "signed",
+        "arm_count": 1,
+        "frame": "world",
+        "delta": True,
+    }
+    agentview = {
+        "name": "agentview",
+        "shape": [224, 224, 3],
+        "dtype": "uint8",
+        "mount": "scene",
+        "modality": "rgb",
+        "orientation": "upright",
+        "channel_order": "rgb",
+        "calibration": None,
+    }
+    assert policy.model_dump(mode="json") == {
+        "action_space": action,
+        "proprioception": {
+            "ee_pose": None,
+            "joint_pos": None,
+            "base_pose": None,
+            "torso_pos": None,
+        },
+        "cameras": [agentview],
+        "instruction": True,
+        "chunk_size": 1,
+        "execution_steps": 1,
+        "action_range": None,
+    }

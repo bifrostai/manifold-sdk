@@ -4,8 +4,9 @@
 observation chain and an action chain that carry the benchmark's form to the
 policy's and the policy's action to the benchmark's. It prefers lossless chains
 (it tries lossless-only first) and shortest (breadth-first), and returns a
-`Pipeline` that `check_compatibility` will accept, or None if the pool cannot
-bridge the gap.
+`Pipeline` that bridges the action spaces and the observations, or None if the
+pool cannot bridge the gap. `resolve` does not compare action scales, so
+`check_compatibility` still refuses a pipeline between two different scales.
 
 It searches only the pool it is given — there is no registry. Each adapter is a
 node-to-node edge over specs: from a spec it applies to, `produce` yields the
