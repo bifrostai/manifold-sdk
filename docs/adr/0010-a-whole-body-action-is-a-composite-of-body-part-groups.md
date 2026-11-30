@@ -38,6 +38,22 @@ through `GroupAdapter`, which takes `lossless` from the adapter that it wraps. T
 resolver bridges two whole-body actions group by group, searching each differing
 group on its own.
 
+## Decision: a signal group carries values for the task
+
+Some tasks read a value that moves no part of the robot. ManiLadder's TennisRally
+holds the ball still until the policy says that it is ready to strike. A
+`SignalActionSpace` group holds such values, which the policy sends to the task and
+not to the robot. Each `TaskSignal` has a name and a threshold, and is on while its
+value is above the threshold.
+
+The benchmark passes each value to the task unchanged on every step. The task
+decides what the signal does and whether its effect lasts, so the spec declares no
+latch. A task whose action adds signals to its robot's values has its own
+embodiment, named after the robot and the signal, such as
+`franka_leap_strike_ready_ee_delta`.
+
+## Decision: proprioception gains the base pose and the torso joints
+
 Proprioception gains `base_pose` (a position then a rotation, in a declared frame)
 and `torso_pos` (joints, no gripper). Each is a new value under its own state key,
 so each is additive.
