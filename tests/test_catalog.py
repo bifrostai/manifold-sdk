@@ -5,7 +5,13 @@ import pytest
 
 import manifold.embodiments
 from manifold.core.conventions import GripperFormat
-from manifold.core.embodiment import CompositeActionSpace, EEActionSpace, Embodiment
+from manifold.core.embodiment import (
+    CompositeActionSpace,
+    EEActionSpace,
+    Embodiment,
+    EndEffectorType,
+    JointActionSpace,
+)
 from manifold.core.names import ControlMode, EmbodimentName
 from manifold.embodiments import ALL as EMBODIMENTS
 from manifold.embodiments import FRANKA_EE_DELTA, PANDA_OMRON_WHOLE_BODY
@@ -24,6 +30,31 @@ def test_an_embodiments_module_constant_and_name_agree(embodiment: Embodiment) -
     module = importlib.import_module(f"manifold.embodiments.{embodiment.name}")
     assert getattr(module, embodiment.name.upper()) is embodiment
     assert getattr(manifold.embodiments, embodiment.name.upper()) is embodiment
+
+
+def _arms_with_grippers(embodiment: Embodiment) -> int:
+    """The arms of the embodiment's action that end in a gripper command."""
+    action = embodiment.action
+    groups = action.groups if isinstance(action, CompositeActionSpace) else (action,)
+    return sum(
+        group.arm_count
+        for group in groups
+        if isinstance(group, (EEActionSpace, JointActionSpace)) and group.gripper is not None
+    )
+
+
+@pytest.mark.parametrize("embodiment", EMBODIMENTS, ids=lambda embodiment: embodiment.name)
+def test_each_embodiment_declares_a_gripper_for_each_arm_with_a_gripper_command(
+    embodiment: Embodiment,
+) -> None:
+    assert embodiment.end_effectors is not None
+    grippers = [
+        end_effector.name
+        for end_effector in embodiment.end_effectors
+        if end_effector.end_effector_type is EndEffectorType.GRIPPER
+    ]
+    # A gripper is named by its arm's position among the arms, as the replay names it.
+    assert grippers == [str(position) for position in range(_arms_with_grippers(embodiment))]
 
 
 def test_every_embodiment_in_the_catalog_has_a_distinct_name() -> None:

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from manifold.core.embodiment import (
     Embodiment,
+    EndEffector,
+    EndEffectorType,
     JointActionSpace,
     JointObservationSpec,
     Proprioception,
@@ -28,5 +30,9 @@ RBY1_WUJI2_JOINT_ABSOLUTE = Embodiment(
     action=JointActionSpace(dof=62, gripper=None, arm_count=1, delta=False),
     proprioception=Proprioception(
         joint_pos=JointObservationSpec(dof=62, gripper=None, arm_count=1),
+    ),
+    end_effectors=(
+        EndEffector(name="left", end_effector_type=EndEffectorType.HAND),
+        EndEffector(name="right", end_effector_type=EndEffectorType.HAND),
     ),
 )

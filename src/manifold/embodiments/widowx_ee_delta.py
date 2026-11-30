@@ -13,6 +13,8 @@ from manifold.core.embodiment import (
     EEActionSpace,
     EEObservationSpec,
     Embodiment,
+    EndEffector,
+    EndEffectorType,
     GripperObservationSpec,
     Proprioception,
 )
@@ -32,4 +34,5 @@ WIDOWX_EE_DELTA = Embodiment(
             frame=Frame.BASE,
         ),
     ),
+    end_effectors=(EndEffector(name="0", end_effector_type=EndEffectorType.GRIPPER),),
 )

@@ -27,6 +27,8 @@ from manifold.core.embodiment import (
     EEActionSpace,
     EEObservationSpec,
     Embodiment,
+    EndEffector,
+    EndEffectorType,
     GripperObservationSpec,
     JointObservationSpec,
     ModeCut,
@@ -65,4 +67,5 @@ PANDA_OMRON_WHOLE_BODY = Embodiment(
         base_pose=EEObservationSpec(rotation=RotationFormat.QUATERNION, frame=Frame.WORLD),
         torso_pos=JointObservationSpec(dof=1),
     ),
+    end_effectors=(EndEffector(name="0", end_effector_type=EndEffectorType.GRIPPER),),
 )
