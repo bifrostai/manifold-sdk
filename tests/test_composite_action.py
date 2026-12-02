@@ -35,6 +35,8 @@ from manifold.core import (
     PolicySignature,
     Proprioception,
     RotationFormat,
+    SignalActionSpace,
+    TaskSignal,
     UnifiedActionSpace,
     check_compatibility,
     verify,
@@ -768,3 +770,56 @@ def test_many_body_values_stay_inside_a_unit_clip() -> None:
 
     assert all(-1.0 < v < 1.0 for v in body)
     assert len(set(values)) == len(values)
+
+
+# Signals: values that a policy sends to the task, after the robot's groups.
+
+_SIGNALS = SignalActionSpace(signals=(TaskSignal(name="strike_ready", threshold=0.5),))
+_ARM_AND_SIGNALS = CompositeActionSpace(groups=(_RC365.groups[0], _SIGNALS))
+
+
+def test_a_signal_group_holds_one_value_for_each_signal() -> None:
+    assert _ARM_AND_SIGNALS.slices() == [("ee", 0, 7), ("signal", 7, 8)]
+
+
+def test_two_signals_with_one_name_are_refused() -> None:
+    signal = TaskSignal(name="strike_ready", threshold=0.5)
+
+    with pytest.raises(ValidationError, match="appear more than once"):
+        SignalActionSpace(signals=(signal, signal))
+
+
+def test_a_signal_group_round_trips_through_the_action_space_union() -> None:
+    written = _ARM_AND_SIGNALS.model_dump(mode="json")
+
+    assert TypeAdapter(ActionSpace).validate_python(written) == _ARM_AND_SIGNALS
+
+
+def test_an_identical_signal_pairing_verifies_the_signals() -> None:
+    report = verify(_policy(_ARM_AND_SIGNALS), _benchmark(_ARM_AND_SIGNALS), Pipeline())
+
+    assert report.ok, report.reasons
+    assert _check(report, "action.signal").passed
+
+
+def test_verify_catches_a_signal_value_that_a_chain_changes() -> None:
+    report = verify(
+        _policy(_ARM_AND_SIGNALS),
+        _benchmark(_ARM_AND_SIGNALS),
+        Pipeline(action=[_Rewrite(_set(7, 1.0))]),
+    )
+
+    assert not report.ok
+    assert not _check(report, "action.signal").passed
+
+
+def test_a_signal_with_another_threshold_is_not_checked() -> None:
+    signals = SignalActionSpace(signals=(TaskSignal(name="strike_ready", threshold=0.9),))
+    policy = CompositeActionSpace(
+        groups=(_RC365.groups[0], SignalActionSpace(signals=(_SIGNALS.signals[0],)))
+    )
+    target = CompositeActionSpace(groups=(_RC365.groups[0], signals))
+
+    report = verify(_policy(policy), _benchmark(target), Pipeline(action=[_Relabel(target)]))
+
+    assert any(reason.startswith("action.signal:") for reason in report.not_checked)

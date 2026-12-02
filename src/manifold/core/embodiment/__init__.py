@@ -30,6 +30,8 @@ from manifold.core.embodiment.action_space import (
     EEActionSpace,
     JointActionSpace,
     ModeCut,
+    SignalActionSpace,
+    TaskSignal,
     UnifiedActionSpace,
 )
 from manifold.core.embodiment.end_effector import EndEffector, EndEffectorType
@@ -94,6 +96,8 @@ __all__ = [
     "JointObservationSpec",
     "ModeCut",
     "Proprioception",
+    "SignalActionSpace",
+    "TaskSignal",
     "UnifiedActionSpace",
     "ValueSpec",
 ]
