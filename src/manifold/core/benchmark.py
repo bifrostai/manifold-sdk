@@ -215,8 +215,7 @@ class Benchmark(BaseModel):
 
         A peer built against a newer SDK may publish a camera named after a viewpoint
         this one does not list. No policy on this SDK can read that camera, so it is
-        dropped rather than failing the parse. An unlisted embodiment still fails: a
-        robot this SDK does not know cannot be one its policy was built for.
+        dropped rather than failing the parse.
         """
         listed = {name.value for name in CameraName}
         sensors = [sensor for sensor in payload.get("sensors", []) if sensor.get("name") in listed]

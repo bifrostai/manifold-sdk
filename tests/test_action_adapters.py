@@ -42,8 +42,8 @@ from manifold.core.names import EmbodimentName
 from manifold.core.pipeline import Pipeline
 from manifold.core.policy import PolicySignature
 from manifold.core.sensor import Camera
-from manifold.embodiments import DROID_JOINT_ABSOLUTE
 from manifold.sensors import CameraName
+from tests._robots import DROID_JOINT_ABSOLUTE
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers

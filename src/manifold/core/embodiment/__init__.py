@@ -18,7 +18,7 @@ The pieces live in submodules — `spec` (the shared value-spec base),
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from manifold.core.embodiment.action_space import (
     ActionGroup,
@@ -42,7 +42,6 @@ from manifold.core.embodiment.proprioception import (
     Proprioception,
 )
 from manifold.core.embodiment.spec import ValueSpec
-from manifold.core.names import EmbodimentName
 
 
 class Embodiment(BaseModel):
@@ -51,6 +50,10 @@ class Embodiment(BaseModel):
     Reusable across benchmarks. A benchmark references an embodiment and adds
     sensors and task signals; a policy declares the action space it was trained
     to drive, which a check compares against this embodiment's `action`.
+
+    `name` tells a benchmark's embodiments apart, and is any name.
+    `EmbodimentName` lists the names that registered versions already use. Pairing
+    compares the action and the proprioception, never the name.
 
     `end_effectors` lists what ends each of the robot's arms, such as a gripper or a
     dexterous hand, and no two share a name. An empty list declares a robot with none.
@@ -61,7 +64,7 @@ class Embodiment(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    name: EmbodimentName
+    name: str = Field(min_length=1)
     action: ActionSpace
     proprioception: Proprioception
     end_effectors: tuple[EndEffector, ...] | None = None

@@ -30,8 +30,8 @@ from manifold.core import (
     check_compatibility,
 )
 from manifold.core.names import CameraName, EmbodimentName
-from manifold.embodiments import FRANKA_EE_DELTA
 from tests._benchmarks import TABLETOP
+from tests._robots import FRANKA_EE_DELTA
 
 # The range of robosuite's OSC controller for an axis-angle action with a gripper.
 _OSC_RANGE = {

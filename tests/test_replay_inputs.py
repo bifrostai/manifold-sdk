@@ -17,8 +17,8 @@ import pytest
 from manifold.benchmark import BenchmarkConfig
 from manifold.benchmark._recorder import _ReplayRecorder
 from manifold.core.values import Action, Observation
-from manifold.embodiments import DROID_JOINT_ABSOLUTE, FRANKA_EE_DELTA, WIDOWX_EE_DELTA
 from manifold.replay import read_replay_log, replay_log_path
+from tests._robots import DROID_JOINT_ABSOLUTE, FRANKA_EE_DELTA, WIDOWX_EE_DELTA
 from tests.test_benchmark_runtime import _raw_config
 
 if TYPE_CHECKING:
