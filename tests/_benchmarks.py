@@ -10,8 +10,8 @@ from __future__ import annotations
 from manifold.core.benchmark import Benchmark
 from manifold.core.conventions import CameraAxes, Frame
 from manifold.core.sensor import CameraCalibration, CameraIntrinsics, CameraOrientation
-from manifold.embodiments.franka_ee_delta import FRANKA_EE_DELTA
 from manifold.sensors.cameras import agentview, agentview_depth, wrist, wrist_depth
+from tests._robots import FRANKA_EE_DELTA
 
 # The square resolution every camera renders at, which the intrinsics are derived for.
 CAMERA_RES = 256

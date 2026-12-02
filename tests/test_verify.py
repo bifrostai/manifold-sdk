@@ -32,7 +32,6 @@ from manifold.core import (
     UnifiedActionSpace,
     verify,
 )
-from manifold.core.names import EmbodimentName
 from manifold.lib.gripper import from_openness, openness
 from manifold.lib.rotation import convert
 from manifold.sensors import CameraName
@@ -56,7 +55,7 @@ def _benchmark(
     gripper: GripperFormat = GripperFormat.SIGNED,
 ) -> Benchmark:
     embodiment = Embodiment(
-        name=EmbodimentName.FRANKA_EE_DELTA,
+        name="franka_ee_delta",
         action=_ee(rotation, gripper),
         proprioception=_franka_proprio(rotation),
     )
@@ -312,9 +311,7 @@ def test_frame_rebase_routes_ee_rotation_to_not_checked_but_keeps_position() -> 
     )
     bench = Benchmark(
         name="suite",
-        embodiment=Embodiment(
-            name=EmbodimentName.FRANKA_EE_DELTA, action=_ee(), proprioception=base_proprio
-        ),
+        embodiment=Embodiment(name="franka_ee_delta", action=_ee(), proprioception=base_proprio),
         sensors=[Camera(name=CameraName.AGENTVIEW, shape=(8, 8, 3))],
         instruction=False,
     )
@@ -430,9 +427,7 @@ def test_probe_publishes_a_pose_for_each_calibrated_camera() -> None:
         shape=(8, 8, 3),
         calibration=CameraCalibration(intrinsics=CameraIntrinsics(fx=4.0, fy=4.0, cx=4.0, cy=4.0)),
     )
-    embodiment = Embodiment(
-        name=EmbodimentName.FRANKA_EE_DELTA, action=_ee(), proprioception=_franka_proprio()
-    )
+    embodiment = Embodiment(name="franka_ee_delta", action=_ee(), proprioception=_franka_proprio())
     bench = Benchmark(name="suite", embodiment=embodiment, sensors=[calibrated], instruction=False)
     policy = _policy(_ee(), proprio=_franka_proprio(), rotation=RotationFormat.AXIS_ANGLE)
     pipeline = Pipeline(observation=[RequiresCameraPoseAdapter()])
@@ -478,7 +473,7 @@ def _bimanual_benchmark(
     gripper: GripperFormat = GripperFormat.SIGNED,
 ) -> Benchmark:
     embodiment = Embodiment(
-        name=EmbodimentName.FRANKA_EE_DELTA,
+        name="franka_ee_delta",
         action=EEActionSpace(rotation=rotation, gripper=gripper, arm_count=2, delta=True),
         proprioception=Proprioception(
             ee_pose=EEObservationSpec(
@@ -548,7 +543,7 @@ def _joint_bimanual_benchmark() -> Benchmark:
     # ALOHA's layout, as ROBOTWIN declares it: two arms, each with six joints and a
     # gripper.
     embodiment = Embodiment(
-        name=EmbodimentName.FRANKA_JOINT_ABSOLUTE,
+        name="franka_joint_absolute",
         action=JointActionSpace(dof=12, gripper=GripperFormat.UNSIGNED, arm_count=2),
         proprioception=Proprioception(
             joint_pos=JointObservationSpec(dof=12, gripper=GripperFormat.UNSIGNED, arm_count=2)

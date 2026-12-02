@@ -19,8 +19,8 @@ from manifold.benchmark.simulators.isaacsim import (
     BenchmarkIsaacSimSimulatorConfig,
     IsaacSimSimulator,
 )
-from manifold.embodiments import DROID_JOINT_ABSOLUTE
 from manifold.replay import ReplaySceneBodyRole, RerunTab
+from tests._robots import DROID_JOINT_ABSOLUTE
 
 _CONFIG = BenchmarkIsaacSimSimulatorConfig(
     name="isaacsim",

@@ -41,7 +41,6 @@ from manifold.core import (
     check_compatibility,
     verify,
 )
-from manifold.core.names import EmbodimentName
 from manifold.core.verify import _probe_composite
 from manifold.recipes.resolve import resolve
 from manifold.sensors import CameraName
@@ -73,7 +72,7 @@ def _benchmark(action: Any) -> Benchmark:
     return Benchmark(
         name="suite",
         embodiment=Embodiment(
-            name=EmbodimentName.PANDA_OMRON_WHOLE_BODY,
+            name="panda_omron_whole_body",
             action=action,
             proprioception=Proprioception(),
         ),

@@ -44,7 +44,6 @@ from manifold.core import (
     RotationFormat,
     check_compatibility,
 )
-from manifold.core.names import EmbodimentName
 from manifold.sensors import CameraName
 
 
@@ -56,7 +55,7 @@ def _ee() -> EEActionSpace:
 
 def _benchmark(camera: Camera) -> Benchmark:
     embodiment = Embodiment(
-        name=EmbodimentName.FRANKA_EE_DELTA,
+        name="franka_ee_delta",
         action=_ee(),
         proprioception=Proprioception(
             ee_pose=EEObservationSpec(rotation=RotationFormat.AXIS_ANGLE)

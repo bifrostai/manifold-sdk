@@ -51,9 +51,8 @@ class Embodiment(BaseModel):
     sensors and task signals; a policy declares the action space it was trained
     to drive, which a check compares against this embodiment's `action`.
 
-    `name` tells a benchmark's embodiments apart. A catalogue embodiment's name is a
-    member of `EmbodimentName`, and any other embodiment takes any name. Pairing
-    compares the action and the proprioception, never the name.
+    `name` tells a benchmark's embodiments apart, and is any name. Pairing compares
+    the action and the proprioception, never the name.
 
     `end_effectors` lists what ends each of the robot's arms, such as a gripper or a
     dexterous hand, and no two share a name. An empty list declares a robot with none.

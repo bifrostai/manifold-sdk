@@ -35,7 +35,6 @@ from manifold.core import (
     check_compatibility,
     verify,
 )
-from manifold.core.names import EmbodimentName
 from manifold.core.native_layout import (
     BatchAxis,
     LayoutEntry,
@@ -73,7 +72,7 @@ def _benchmark(proprio: Proprioception | None = None) -> Benchmark:
     return Benchmark(
         name="suite",
         embodiment=Embodiment(
-            name=EmbodimentName.PANDA_OMRON_WHOLE_BODY,
+            name="panda_omron_whole_body",
             action=_ACTION,
             proprioception=proprio or _proprio(),
         ),

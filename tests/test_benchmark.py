@@ -29,9 +29,9 @@ from manifold.core import (
     UnifiedActionSpace,
     check_compatibility,
 )
-from manifold.core.names import CameraName, EmbodimentName
-from manifold.embodiments import FRANKA_EE_DELTA
+from manifold.core.names import CameraName
 from tests._benchmarks import TABLETOP
+from tests._robots import FRANKA_EE_DELTA
 
 # The range of robosuite's OSC controller for an axis-angle action with a gripper.
 _OSC_RANGE = {
@@ -43,9 +43,7 @@ _OSC_RANGE = {
 
 def _benchmark(action: ActionSpace) -> Benchmark:
     """A minimal benchmark wrapping the given action space."""
-    embodiment = Embodiment(
-        name=EmbodimentName.FRANKA_EE_DELTA, action=action, proprioception=Proprioception()
-    )
+    embodiment = Embodiment(name="franka_ee_delta", action=action, proprioception=Proprioception())
     return Benchmark(name="suite", embodiment=embodiment, instruction=False)
 
 

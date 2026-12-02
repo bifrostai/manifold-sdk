@@ -41,7 +41,6 @@ from manifold.core.embodiment.robot import Arm, Base, Gripper, Hand, Robot, comp
 from manifold.core.names import (
     CameraName,
     ControlMode,
-    EmbodimentName,
 )
 from manifold.core.native_layout import (
     Assemble,
@@ -104,7 +103,6 @@ __all__ = [
     "EEActionSpace",
     "EEObservationSpec",
     "Embodiment",
-    "EmbodimentName",
     "EndEffector",
     "EndEffectorType",
     "Frame",

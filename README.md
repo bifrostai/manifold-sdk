@@ -42,12 +42,15 @@ from manifold.core import (
     Benchmark, Camera, CameraName, EEActionSpace, GripperFormat, PolicySignature,
     RotationFormat, check_compatibility,
 )
-from manifold.embodiments import FRANKA_EE_DELTA
+from manifold.core.embodiment.robot import Robot, compose
+from manifold.embodiments.parts import ROBOSUITE_FRANKA_ARM, ROBOSUITE_FRANKA_GRIPPER
 from manifold.sensors import agentview
+
+franka = compose(Robot(arm=ROBOSUITE_FRANKA_ARM, end_effector=ROBOSUITE_FRANKA_GRIPPER))
 
 benchmark = Benchmark(
     name="my-benchmark",
-    embodiment=FRANKA_EE_DELTA,
+    embodiment=franka,
     sensors=[agentview((256, 256, 3))],
 )
 
@@ -94,11 +97,13 @@ report = verify(low_gripper, benchmark, pipeline)
 
 ## Extensibility
 
-To add a new robot or control mode, create a file in `embodiments/` that
-defines an `Embodiment` with its action space and proprioception.
+A benchmark or a policy builds its robot in its own code: `compose` makes an
+`Embodiment` from robots of arms, grippers, hands and bases. `manifold.embodiments.parts` holds
+the parts that the SDK ships, and a new part is an `Arm`, `Gripper`, `Hand` or `Base`
+declared alongside the code that uses it.
 
 The SDK ships no benchmarks. A benchmark declares its own `Benchmark` in its own
-code, from the embodiments, cameras and conventions defined here.
+code, from the robots, cameras and conventions defined here.
 
 To support a new action-space conversion (e.g. a rotation format your policy
 uses), write an `ActionAdapter` in `adapters/action/`. For observation-side
