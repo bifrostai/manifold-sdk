@@ -417,10 +417,10 @@ def test_serve_pairs_with_a_benchmark_publishing_a_camera_it_has_no_name_for():
     """A benchmark on a newer SDK may publish a camera this one does not list; a
     policy that does not read it still gets READY."""
     from manifold.core import Benchmark, Camera, PolicySignature
-    from manifold.embodiments import FRANKA_EE_DELTA
     from manifold.recipes import serve
     from manifold.wire import BRIDGE_PROTOCOL_VERSION
     from manifold.wire.bridge import FrameChannel, FrameType
+    from tests._robots import FRANKA_EE_DELTA
 
     signature = PolicySignature(action_space=FRANKA_EE_DELTA.action, instruction=False)
     advertised = Benchmark(
@@ -465,10 +465,10 @@ def test_serve_pairs_with_a_benchmark_publishing_a_camera_it_has_no_name_for():
 
 def test_serve_sends_its_protocol_version_in_ready():
     from manifold.core import Benchmark, PolicySignature
-    from manifold.embodiments import FRANKA_EE_DELTA
     from manifold.recipes import serve
     from manifold.wire import BRIDGE_PROTOCOL_VERSION
     from manifold.wire.bridge import FrameChannel, FrameType
+    from tests._robots import FRANKA_EE_DELTA
 
     signature = PolicySignature(action_space=FRANKA_EE_DELTA.action, instruction=False)
     benchmark = Benchmark(name="suite", embodiment=FRANKA_EE_DELTA, instruction=False)
@@ -517,8 +517,8 @@ def _evaluate(*, step, episodes, max_steps, instruction=None):
     from manifold.core import PolicySignature
     from manifold.core.benchmark import Benchmark
     from manifold.core.values import Action, Observation
-    from manifold.embodiments import FRANKA_EE_DELTA
     from manifold.recipes import evaluate
+    from tests._robots import FRANKA_EE_DELTA
 
     width = FRANKA_EE_DELTA.action.expected_length()
     session = SimpleNamespace(

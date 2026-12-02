@@ -25,6 +25,8 @@ from manifold.embodiments.parts import (
     GENESIS_FRANKA_GRIPPER,
     LEAP_HAND,
     MOBILE_BASE,
+    ROBOSUITE_FRANKA_ARM,
+    ROBOSUITE_FRANKA_GRIPPER,
 )
 
 _ARM = EEActionSpace(rotation=RotationFormat.EULER_XYZ, frame=Frame.WORLD, delta=True)
@@ -112,6 +114,13 @@ def test_signals_follow_the_robots_values_and_name_the_embodiment():
     assert embodiment.action == CompositeActionSpace(
         groups=(_ARM, _HAND, SignalActionSpace(signals=(strike,)))
     )
+
+
+def test_robots_of_different_parts_take_different_names():
+    genesis = compose(Robot(arm=GENESIS_FRANKA_ARM, end_effector=GENESIS_FRANKA_GRIPPER))
+    robosuite = compose(Robot(arm=ROBOSUITE_FRANKA_ARM, end_effector=ROBOSUITE_FRANKA_GRIPPER))
+
+    assert genesis.name != robosuite.name
 
 
 def test_each_shipped_part_takes_its_constant_in_lower_case_as_its_name():

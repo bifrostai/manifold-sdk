@@ -2,8 +2,8 @@
 
 A `Robot` is an optional mobile base, an arm, and the gripper or dexterous hand that
 ends the arm. `compose` derives an embodiment's action, proprioception, end effectors
-and name from its robots, so that a benchmark describes a new combination of parts
-without a catalogue entry.
+and name from its robots, so that a benchmark or a policy describes its robot in its
+own code. `manifold.embodiments.parts` holds the parts that the SDK ships.
 """
 
 from __future__ import annotations

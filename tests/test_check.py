@@ -32,9 +32,9 @@ from manifold.core import (
     check_compatibility,
 )
 from manifold.core.names import EmbodimentName
-from manifold.embodiments.panda_omron_whole_body import PANDA_OMRON_WHOLE_BODY
 from manifold.sensors import CameraName
 from tests._benchmarks import TABLETOP
+from tests._robots import PANDA_OMRON_WHOLE_BODY
 
 
 def _ee(gripper: GripperFormat = GripperFormat.SIGNED) -> EEActionSpace:

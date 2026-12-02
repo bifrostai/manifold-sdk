@@ -44,7 +44,6 @@ from manifold.core.embodiment import (
 )
 from manifold.core.sensor import Camera, CameraOrientation, ChannelOrder
 from manifold.core.values import Action, Observation
-from manifold.embodiments import DROID_JOINT_ABSOLUTE, FRANKA_JOINT_ABSOLUTE, PANDA_OMRON_WHOLE_BODY
 from manifold.replay import (
     FailureEvent,
     FailureType,
@@ -69,6 +68,7 @@ from manifold.replay import (
 )
 from manifold.sensors import CameraName
 from manifold.wire import FrameChannel, FrameType, bridge
+from tests._robots import DROID_JOINT_ABSOLUTE, FRANKA_JOINT_ABSOLUTE, PANDA_OMRON_WHOLE_BODY
 
 if TYPE_CHECKING:
     from manifold.benchmark import WorkerSession
@@ -1242,9 +1242,9 @@ def test_the_hooks_start_with_the_cameras_that_the_policy_reads(tmp_path, monkey
 
 def test_policy_cameras_returns_the_cameras_in_the_policy_signature():
     from manifold.core import PolicySignature
-    from manifold.embodiments import FRANKA_EE_DELTA
     from manifold.recipes import serve
     from manifold.sensors import wrist
+    from tests._robots import FRANKA_EE_DELTA
 
     signature = PolicySignature(
         action_space=FRANKA_EE_DELTA.action, cameras=[wrist((8, 8, 3))], instruction=False

@@ -3,8 +3,8 @@
 Each camera name is a member of an enum, and a spec can only use a camera this SDK
 lists. A benchmark received from a peer built against a newer SDK may publish a
 camera this one does not list; `Benchmark.from_received` drops it before parsing.
-`EmbodimentName` lists the names of the catalogue's embodiments, and an embodiment
-outside the catalogue takes any name.
+`EmbodimentName` lists the embodiment names that registered versions already use, and
+any other embodiment takes any name.
 """
 
 from __future__ import annotations
@@ -55,13 +55,12 @@ class ControlMode(_Name):
 
 
 class EmbodimentName(_Name):
-    """The name of each embodiment in the catalogue: a robot or assembly, then its `ControlMode`."""
+    """An embodiment name that registered versions use: a robot, then its `ControlMode`."""
 
     ALOHA_AGILEX_JOINT_ABSOLUTE = "aloha_agilex_joint_absolute"
     DROID_JOINT_ABSOLUTE = "droid_joint_absolute"
     FRANKA_EE_DELTA = "franka_ee_delta"
     FRANKA_JOINT_ABSOLUTE = "franka_joint_absolute"
-    FRANKA_MOBILE_WHOLE_BODY = "franka_mobile_whole_body"
     PANDA_OMRON_WHOLE_BODY = "panda_omron_whole_body"
     RBY1_WUJI2_JOINT_ABSOLUTE = "rby1_wuji2_joint_absolute"
     WIDOWX_EE_DELTA = "widowx_ee_delta"

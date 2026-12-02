@@ -14,10 +14,11 @@ from manifold.core import (
     PolicySignature,
     check_compatibility,
 )
+from manifold.core.names import EmbodimentName
 from manifold.core.sensor import Modality, Mount
-from manifold.embodiments import FRANKA_EE_DELTA
 from manifold.recipes import from_lerobot_checkpoint
 from manifold.sensors import agentview_left_depth, agentview_right_depth
+from tests._robots import FRANKA_EE_DELTA
 
 
 def _advertised(camera: str) -> dict[str, Any]:
@@ -128,3 +129,38 @@ def test_a_workspace_depth_camera_is_scene_mounted_metric_depth(constructor, nam
         Modality.DEPTH,
         "float32",
     )
+
+
+def test_embodiment_names_keep_the_strings_that_registered_versions_pair_on():
+    # `EmbodimentName` lists the names that registered versions already carry.
+    assert {name.value for name in EmbodimentName} == {
+        "aloha_agilex_joint_absolute",
+        "droid_joint_absolute",
+        "franka_ee_delta",
+        "franka_joint_absolute",
+        "panda_omron_whole_body",
+        "rby1_wuji2_joint_absolute",
+        "widowx_ee_delta",
+    }
+
+
+def test_camera_names_keep_the_strings_that_registered_versions_pair_on():
+    from manifold.sensors import CameraName
+
+    assert {name.value for name in CameraName} == {
+        "agentview",
+        "agentview_depth",
+        "agentview_left",
+        "agentview_left_depth",
+        "agentview_right",
+        "agentview_right_depth",
+        "head",
+        "head_left",
+        "head_right",
+        "left_wrist",
+        "over_shoulder_left",
+        "over_shoulder_right",
+        "right_wrist",
+        "wrist",
+        "wrist_depth",
+    }
