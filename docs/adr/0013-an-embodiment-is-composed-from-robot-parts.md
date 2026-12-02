@@ -46,6 +46,6 @@ policy on an older SDK refuses an embodiment or a signal whose name it does not 
 so every policy and benchmark moves to this SDK.
 
 `compose` follows the layouts that the catalogue used: alike arms with grippers and no
-signals form one arm group of several arms, and only a single robot reports its base's
+signals form one arm group of several arms, and each mobile robot reports its base's
 pose.
 A combination outside those rules is written out in full.
