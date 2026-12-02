@@ -29,10 +29,10 @@ from pydantic import BaseModel, ConfigDict
 
 from manifold.benchmark.simulators import (
     BOX_VERTICES,
-    GRIPPER,
     TABLE,
     Simulator,
     bounding_box_part,
+    touches,
 )
 from manifold.lib.rotation import rotation_matrix_from_xyzw, wxyz_to_xyzw
 from manifold.replay import (
@@ -47,7 +47,7 @@ from manifold.replay import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
 
     from manifold.benchmark.config import BenchmarkConfig
 
@@ -56,35 +56,6 @@ _TOUCH_NEWTONS = 0.1
 
 # The colour of a part that has no colour of its own.
 _GREY = (0.7, 0.7, 0.7, 1.0)
-
-
-def _touches(
-    first: int,
-    second: int,
-    things: Mapping[int, tuple[str, bool]],
-    parts: Mapping[int, str],
-    pads: Mapping[int, str],
-) -> set[tuple[str, str]]:
-    """Each robot part or finger pad in a contact, with the name of the body it touches.
-
-    `first` and `second` are the contact's two links. `things` maps each link that a
-    robot part can touch to its name and to whether it is one of the task's objects.
-    `parts` maps a robot link to `ARM` or `GRIPPER`, and `pads` maps a finger pad's link
-    to the pad's body name. The result leaves out `GRIPPER` with one of the task's
-    objects, because the hooks record those contacts. It includes a finger pad's
-    contacts with those objects.
-    """
-    found = set()
-    for mine, other in ((first, second), (second, first)):
-        thing = things.get(other)
-        if thing is None:
-            continue
-        found.update(
-            (name, thing[0])
-            for name in (parts.get(mine), pads.get(mine))
-            if name is not None and not (name == GRIPPER and thing[1])
-        )
-    return found
 
 
 @dataclass(frozen=True)
@@ -290,7 +261,7 @@ class GenesisSimulator(Simulator):
             strict=True,
         ):
             if force >= _TOUCH_NEWTONS:
-                touching.update(_touches(first, second, cache.things, cache.parts, cache.pads))
+                touching.update(touches(first, second, cache.things, cache.parts, cache.pads))
         return frozenset(touching)
 
     def replay_scalars(self, env_id: int, ee_position: np.ndarray | None) -> list[RerunScalar]:
