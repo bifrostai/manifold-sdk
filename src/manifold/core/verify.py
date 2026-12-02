@@ -1152,8 +1152,9 @@ def _compare_ee_pose_after_chain(
     if in_spec.frame == out_spec.frame or base_spec is None:
         _compare_ee_pose(in_spec, in_values, out_spec, out_values, checks, not_checked)
         return
-    moved_base = _probe_pose(
-        _PROBE_BASE_MOVED_POSITION, _PROBE_BASE_MOVED_ROTVEC, base_spec.rotation
+    moved_base = (
+        _probe_pose(_PROBE_BASE_MOVED_POSITION, _PROBE_BASE_MOVED_ROTVEC, base_spec.rotation)
+        * base_spec.arm_count
     )
     moved = _copied(observation)
     moved.state["base_pose"] = np.asarray(moved_base, dtype=np.float32)
@@ -1196,12 +1197,16 @@ def _ee_pose_rebased(
     from manifold.lib.rotation import from_rotation, to_rotation  # Lazy: a circular import.
 
     base_pos, base_rot, _ = ee_step_layout(base_spec.rotation, None)
-    base_position = np.asarray(base_values[:base_pos], dtype=np.float64)
-    base_rotation = to_rotation(base_values[base_pos : base_pos + base_rot], base_spec.rotation)
+    per_base = base_pos + base_rot
     pos_len, rot_len, _ = ee_step_layout(ee_spec.rotation, None)
     per_arm = ee_spec.per_arm_length()
     expected: list[float] = []
     for arm in range(ee_spec.arm_count):
+        # A single base places every arm; otherwise each arm has its own robot's base.
+        start = (arm if base_spec.arm_count > 1 else 0) * per_base
+        base = base_values[start : start + per_base]
+        base_position = np.asarray(base[:base_pos], dtype=np.float64)
+        base_rotation = to_rotation(base[base_pos:], base_spec.rotation)
         values = ee_values[arm * per_arm : (arm + 1) * per_arm]
         ee_position = np.asarray(values[:pos_len], dtype=np.float64)
         ee_rotation = to_rotation(values[pos_len : pos_len + rot_len], ee_spec.rotation)
@@ -1241,16 +1246,19 @@ def _compare_base_pose(
             "no coordinate-free ground truth"
         )
         return
-    _compare_pose(
-        "observation.base_pose",
-        "",
-        in_values,
-        in_spec.rotation,
-        out_values,
-        out_spec.rotation,
-        checks,
-        rotation=True,
-    )
+    in_length = in_spec.model_copy(update={"arm_count": 1}).expected_length()
+    out_length = out_spec.model_copy(update={"arm_count": 1}).expected_length()
+    for base in range(in_spec.arm_count):
+        _compare_pose(
+            "observation.base_pose",
+            f"[{base}]" if in_spec.arm_count > 1 else "",
+            in_values[base * in_length : (base + 1) * in_length],
+            in_spec.rotation,
+            out_values[base * out_length : (base + 1) * out_length],
+            out_spec.rotation,
+            checks,
+            rotation=True,
+        )
 
 
 def _compare_pose(
@@ -1637,9 +1645,9 @@ def _probe_ee_pose(spec: EEObservationSpec) -> np.ndarray:
 
 
 def _probe_base_pose(spec: EEObservationSpec) -> np.ndarray:
-    """The probe base_pose value: a known position, then a known rotation."""
+    """The probe base_pose value: a known position, then a known rotation, for each base."""
     pose = _probe_pose(_PROBE_BASE_POSITION, _PROBE_BASE_ROTVEC, spec.rotation)
-    return np.asarray(pose, dtype=np.float32)
+    return np.asarray(pose * spec.arm_count, dtype=np.float32)
 
 
 def _probe_pose(

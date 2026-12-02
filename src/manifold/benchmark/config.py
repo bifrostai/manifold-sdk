@@ -28,8 +28,9 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from manifold.benchmark._recorder import _grippers
 from manifold.benchmark.simulators.genesis import BenchmarkGenesisSimulatorConfig
 from manifold.benchmark.simulators.isaacsim import BenchmarkIsaacSimSimulatorConfig
 from manifold.benchmark.simulators.mujoco import BenchmarkMujocoSimulatorConfig
@@ -125,24 +126,39 @@ class BenchmarkFingerPadConfig(_BenchmarkConfigBase):
     offset: tuple[float, float, float]
 
 
+def _check_pad_pairs(
+    pads: tuple[BenchmarkFingerPadConfig, ...],
+) -> tuple[BenchmarkFingerPadConfig, ...]:
+    """Require two pads for each gripper."""
+    if len(pads) % 2:
+        raise ValueError(f"finger_pads must list two pads for each gripper, and lists {len(pads)}")
+    return pads
+
+
+# The fingertip pads of the robot's grippers: two for each gripper, in the grippers' order.
+_FingerPads = Annotated[tuple[BenchmarkFingerPadConfig, ...], AfterValidator(_check_pad_pairs)]
+
+
 class BenchmarkReplayConfig(_BenchmarkConfigBase):
-    """The cameras that each replay frame contains, and the gripper's fingertip pads.
+    """The cameras that each replay frame contains, and the grippers' fingertip pads.
 
     `cameras` lists camera names from the spec, and the live view streams `cameras[0]`.
     In a spec of several embodiments, that camera must be an RGB camera of every
     embodiment, including one whose entry in `embodiments` gives its own replay cameras.
-    `finger_pads` lists the gripper's two fingertip pads for each replay's header, and is
-    empty when the gripper has no pads or the replay has no scene. A MuJoCo or Genesis
+    `finger_pads` lists two fingertip pads for each gripper, in the order of the grippers
+    in the action, for each replay's header. In a scene of one robot, one pair can serve
+    every gripper. The list is empty when the grippers have no pads or the replay has no
+    scene. A MuJoCo or Genesis
     simulator also reports each pad's contacts. The replay then counts a grasp only when
-    both pads touch the object, and the episode stops if the model has no body with a
-    pad's name.
+    both pads of the gripper touch the object, and the episode stops if the model has no
+    body with a pad's name.
     `failure_types` lists
     the failure types that the hooks can record as `FailureEvent`s. Each replay's header
     holds a copy of the list, and the replay log rejects a `FailureEvent` of any other type.
     """
 
     cameras: tuple[str, ...] = Field(min_length=1)
-    finger_pads: tuple[()] | tuple[BenchmarkFingerPadConfig, BenchmarkFingerPadConfig]
+    finger_pads: _FingerPads
     failure_types: tuple[FailureType, ...] = ()
 
 
@@ -237,12 +253,12 @@ class BenchmarkConfig(_BenchmarkConfigBase):
 
     @model_validator(mode="after")
     def _check_hands_are_declared(self) -> BenchmarkConfig:
-        """Require each hand of `simulator.touch_links` to be a declared hand.
+        """Require each hand of the simulator's touch links to be a declared hand.
 
         A config that declares no end effectors is not checked.
         """
         declared = self.spec.embodiment.end_effectors
-        touch_links = getattr(self.simulator, "touch_links", None) or {}
+        touch_links = getattr(self.simulator, "scene_touch_links", None) or {}
         if declared is None:
             return self
         hands = {e.name for e in declared if e.end_effector_type is EndEffectorType.HAND}
@@ -288,6 +304,33 @@ class BenchmarkConfig(_BenchmarkConfigBase):
                         f"the live view streams replay.cameras[0], {live!r}, which must be an "
                         f"RGB camera of every embodiment, and {name} does not publish it as one"
                     )
+        return self
+
+    @model_validator(mode="after")
+    def _check_finger_pad_pairs(self) -> BenchmarkConfig:
+        """Require a pair of finger pads for each gripper of the action, or one pair, or none.
+
+        A Genesis scene of several robots gives each robot's links their own names, so one
+        pair names the pads of only the first robot. Such a scene needs a pair for each
+        gripper, or no pads for an action without grippers.
+        """
+        pairs = len(self.replay.finger_pads) // 2
+        grippers = len(_grippers(self.spec.embodiment.action))
+        several_robots = (
+            isinstance(self.simulator, BenchmarkGenesisSimulatorConfig)
+            and len(self.simulator.robots) > 1
+        )
+        allowed = {grippers} if several_robots else {0, 1, grippers}
+        if pairs not in allowed:
+            needs = (
+                "a Genesis scene of several robots needs a pair for each gripper"
+                if several_robots
+                else "list no pairs, one pair or a pair for each gripper"
+            )
+            raise ValueError(
+                f"replay.finger_pads lists {pairs} pairs for the {grippers} grippers of the "
+                f"action; {needs}"
+            )
         return self
 
     @model_validator(mode="after")
