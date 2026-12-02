@@ -1,8 +1,10 @@
 """The names a policy and a benchmark share for cameras and embodiments.
 
-Each name is a member of an enum, and a spec can only use a name this SDK lists.
-A benchmark received from a peer built against a newer SDK may publish a camera
-this one does not list; `Benchmark.from_received` drops it before parsing.
+Each camera name is a member of an enum, and a spec can only use a camera this SDK
+lists. A benchmark received from a peer built against a newer SDK may publish a
+camera this one does not list; `Benchmark.from_received` drops it before parsing.
+`EmbodimentName` lists the names of the catalogue's embodiments, and an embodiment
+outside the catalogue takes any name.
 """
 
 from __future__ import annotations
@@ -53,7 +55,7 @@ class ControlMode(_Name):
 
 
 class EmbodimentName(_Name):
-    """The name of each embodiment: a robot or assembly, then its `ControlMode`."""
+    """The name of each embodiment in the catalogue: a robot or assembly, then its `ControlMode`."""
 
     ALOHA_AGILEX_JOINT_ABSOLUTE = "aloha_agilex_joint_absolute"
     DROID_JOINT_ABSOLUTE = "droid_joint_absolute"

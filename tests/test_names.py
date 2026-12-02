@@ -37,10 +37,20 @@ def test_a_camera_refuses_an_unlisted_name():
         Camera(name=cast(Any, "chest"), shape=(8, 8, 3))
 
 
-def test_an_embodiment_refuses_an_unlisted_name():
+def test_an_embodiment_takes_a_name_outside_the_catalogue():
+    embodiment = Embodiment(
+        name="two_mobile_frankas",
+        action=FRANKA_EE_DELTA.action,
+        proprioception=FRANKA_EE_DELTA.proprioception,
+    )
+
+    assert embodiment.name == "two_mobile_frankas"
+
+
+def test_an_embodiment_refuses_an_empty_name():
     with pytest.raises(ValidationError, match="name"):
         Embodiment(
-            name=cast(Any, "aloha_joint_absolute"),
+            name="",
             action=FRANKA_EE_DELTA.action,
             proprioception=FRANKA_EE_DELTA.proprioception,
         )
@@ -68,12 +78,11 @@ def test_a_received_benchmark_keeps_every_listed_camera():
     ]
 
 
-def test_a_received_benchmark_refuses_an_unlisted_embodiment():
+def test_a_received_benchmark_keeps_an_embodiment_outside_the_catalogue():
     payload = _advertised("wrist")
-    payload["embodiment"]["name"] = "aloha_joint_absolute"
+    payload["embodiment"]["name"] = "two_mobile_frankas"
 
-    with pytest.raises(ValidationError, match="name"):
-        Benchmark.from_received(payload)
+    assert Benchmark.from_received(payload).embodiment.name == "two_mobile_frankas"
 
 
 def test_a_policy_pairs_with_a_benchmark_that_also_publishes_an_unlisted_camera():
