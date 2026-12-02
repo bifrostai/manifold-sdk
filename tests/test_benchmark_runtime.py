@@ -29,6 +29,7 @@ from manifold.benchmark._client import (
     _ClientPolicyConnection,
     _upright_image_pipeline,
     request_policy_cameras,
+    robot_key,
 )
 from manifold.benchmark._recorder import _boxed, _plot_name, _ReplayRecorder
 from manifold.benchmark._service import _log_unsupported_versions, make_service
@@ -68,7 +69,18 @@ from manifold.replay import (
 )
 from manifold.sensors import CameraName
 from manifold.wire import FrameChannel, FrameType, bridge
-from tests._robots import DROID_JOINT_ABSOLUTE, FRANKA_JOINT_ABSOLUTE, PANDA_OMRON_WHOLE_BODY
+from tests._robots import (
+    DROID_JOINT_ABSOLUTE,
+    FRANKA_EE_DELTA,
+    FRANKA_JOINT_ABSOLUTE,
+    PANDA_OMRON_WHOLE_BODY,
+)
+
+
+def _key(robot) -> str:
+    """The key under which `request_policy_cameras` lists `robot`."""
+    return robot_key(robot.model_dump(mode="json"))
+
 
 if TYPE_CHECKING:
     from manifold.benchmark import WorkerSession
@@ -789,7 +801,7 @@ def test_the_replay_records_the_gripper_commands_and_derives_each_grasp(tmp_path
 
     ((records, artifacts),) = session.completed
     log = read_replay_log(artifacts[0][0])
-    assert records[0].attributes == {"category": "camera"}
+    assert records[0].attributes == {"category": "camera", "embodiment": "franka_joint_absolute"}
     assert [[type(event).__name__ for event in step.events] for step in log.steps] == [
         ["EpisodeStartedEvent"],
         ["GripperTouchingEvent"],
@@ -797,7 +809,7 @@ def test_the_replay_records_the_gripper_commands_and_derives_each_grasp(tmp_path
         ["GripperCommandedEvent", "GraspedEvent", "EpisodeEndedEvent"],
     ]
     assert [step.text.get("events") for step in log.steps] == [
-        "episode started [category: camera]: lift the toy",
+        "episode started [category: camera, embodiment: franka_joint_absolute]: lift the toy",
         None,
         "gripper 0 close at step 2 / [INFO] sub-task passed / grasp: toy by gripper 0 at step 2",
         "gripper 0 open at step 3 / release: toy by gripper 0 at step 3"
@@ -1113,8 +1125,8 @@ def test_the_service_runs_the_simulators_post_step_after_the_hooks_reset_and_ste
 def test_the_client_sends_env_0_to_the_live_view(tmp_path, monkeypatch):
     published: list[tuple[int, int]] = []
     live_view = types.SimpleNamespace(
-        publish=lambda observation, *, episode_idx, step, task, task_id: published.append(
-            (episode_idx, step)
+        publish=lambda observation, *, embodiment, episode_idx, step, task, task_id: (
+            published.append((episode_idx, step))
         )
     )
     session = _Session(_task(tmp_path, (0, 1)))
@@ -1181,7 +1193,7 @@ def _sensor_names(config: BenchmarkConfig) -> list[str]:
 def test_the_spec_keeps_the_cameras_that_the_policy_and_the_replay_read(monkeypatch, caplog):
     monkeypatch.setattr(
         "manifold.benchmark.__main__.request_policy_cameras",
-        lambda address: frozenset({"wrist"}),
+        lambda address: {_key(FRANKA_JOINT_ABSOLUTE): frozenset({"wrist"})},
     )
 
     with caplog.at_level(logging.INFO, logger="manifold"):
@@ -1199,9 +1211,15 @@ def test_the_spec_keeps_the_cameras_that_the_policy_and_the_replay_read(monkeypa
 
 @pytest.mark.parametrize(
     "cameras",
-    [None, frozenset({"wrist", "head"}), frozenset({"wrist", "thermal"})],
+    [
+        None,
+        {},
+        {_key(FRANKA_JOINT_ABSOLUTE): frozenset({"wrist", "head"})},
+        {_key(FRANKA_JOINT_ABSOLUTE): frozenset({"wrist", "thermal"})},
+    ],
     ids=[
-        "a policy that sends no signature",
+        "a policy that sends no signatures",
+        "no signature for the embodiment",
         "a listed camera that the spec does not publish",
         "a camera that this SDK does not list",
     ],
@@ -1231,7 +1249,7 @@ def test_the_hooks_start_with_the_cameras_that_the_policy_reads(tmp_path, monkey
     monkeypatch.setenv("MANIFOLD_SERVER_URL", "ws://policy:1")
     monkeypatch.setattr(
         "manifold.benchmark.__main__.request_policy_cameras",
-        lambda address: frozenset({"over_shoulder_right"}),
+        lambda address: {_key(FRANKA_JOINT_ABSOLUTE): frozenset({"over_shoulder_right"})},
     )
 
     with pytest.raises(SystemExit) as stopped:
@@ -1240,11 +1258,11 @@ def test_the_hooks_start_with_the_cameras_that_the_policy_reads(tmp_path, monkey
     assert stopped.value.code == ["agentview", "over_shoulder_right"]
 
 
-def test_policy_cameras_returns_the_cameras_in_the_policy_signature():
+@pytest.mark.parametrize("paired", [True, False], ids=["with signatures", "without signatures"])
+def test_policy_cameras_returns_the_cameras_of_each_signature_in_the_reply(paired):
     from manifold.core import PolicySignature
     from manifold.recipes import serve
     from manifold.sensors import wrist
-    from tests._robots import FRANKA_EE_DELTA
 
     signature = PolicySignature(
         action_space=FRANKA_EE_DELTA.action, cameras=[wrist((8, 8, 3))], instruction=False
@@ -1259,13 +1277,16 @@ def test_policy_cameras_returns_the_cameras_in_the_policy_signature():
         args=(endpoint,),
         kwargs={
             "port": port,
+            "signatures": [(FRANKA_EE_DELTA, signature)] if paired else None,
             "on_event": lambda event: event.startswith("listening on") and listening.set(),
         },
         daemon=True,
     ).start()
     assert listening.wait(timeout=5), "the server never bound its port"
 
-    assert request_policy_cameras(f"ws://127.0.0.1:{port}") == {"wrist"}
+    assert request_policy_cameras(f"ws://127.0.0.1:{port}") == (
+        {_key(FRANKA_EE_DELTA): frozenset({"wrist"})} if paired else None
+    )
 
 
 def test_policy_cameras_returns_none_when_the_policy_closes_the_connection():

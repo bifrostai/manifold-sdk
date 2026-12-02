@@ -56,11 +56,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from manifold.benchmark import ResetResult, StepResult
+    from manifold.core.embodiment import Embodiment
     from manifold.core.native_layout import NativeLayout
     from manifold.core.observation_space import ObservationSpace
     from manifold.core.policy import PolicySignature
     from manifold.core.values import Action, Observation
     from manifold.recipes.pairing import Pairing
+
+    # What `serve` and `evaluate` take as `pipeline`: None, a `Pipeline`, or a matchmaker
+    # that returns the pipeline for a benchmark, with or without its signature.
+    _PipelineSource = (
+        Pipeline | Callable[[Benchmark], Pipeline | tuple[Pipeline, PolicySignature]] | None
+    )
 
 
 def _emit(message: str) -> None:
@@ -188,7 +195,8 @@ def _is_inside(path: Path, roots: tuple[Path, ...]) -> bool:
 
 def _serve_connection(
     endpoint: PolicyEndpoint,
-    pipeline: Pipeline | Callable[[Benchmark], Pipeline] | None,
+    pipeline: _PipelineSource,
+    signatures: Sequence[tuple[Embodiment, PolicySignature]] | None,
     script: dict[str, str] | None,
     conn: socket.socket,
     addr: Any,
@@ -208,7 +216,7 @@ def _serve_connection(
     """
     try:
         with conn:
-            spoke = _serve_session(endpoint, pipeline, script, conn, addr, emit)
+            spoke = _serve_session(endpoint, pipeline, signatures, script, conn, addr, emit)
         if spoke:
             emit(f"connection from {addr} closed")
     except Exception as exc:  # one shard's failure must not kill the server.
@@ -227,9 +235,41 @@ def _received_benchmark(payload: dict[str, Any], emit: Callable[[str], None]) ->
     return benchmark
 
 
+def _signature_reply(
+    endpoint: PolicyEndpoint,
+    signatures: Sequence[tuple[Embodiment, PolicySignature]] | None,
+    script: dict[str, str] | None,
+) -> dict[str, Any]:
+    """The payload of a SIGNATURE reply, with `signatures` only when the server has them.
+
+    The reply's `signature` is the endpoint's signature with the cameras of every
+    signature in `signatures`, so that a benchmark on an older SDK, which reads only
+    `signature`, renders every camera that a pairing reads.
+    """
+    signature = endpoint.signature
+    if signatures:
+        cameras = {camera.name: camera for _, paired in signatures for camera in paired.cameras}
+        signature = signature.model_copy(update={"cameras": list(cameras.values())})
+    reply: dict[str, Any] = {
+        "signature": signature.model_dump(mode="json"),
+        "sdk_version": _sdk_commit(),
+        "script": script,
+    }
+    if signatures is not None:
+        reply["signatures"] = [
+            {
+                "robot": robot.model_dump(mode="json", include={"action", "proprioception"}),
+                "signature": signature.model_dump(mode="json"),
+            }
+            for robot, signature in signatures
+        ]
+    return reply
+
+
 def _serve_session(
     endpoint: PolicyEndpoint,
-    pipeline: Pipeline | Callable[[Benchmark], Pipeline] | None,
+    pipeline: _PipelineSource,
+    signatures: Sequence[tuple[Embodiment, PolicySignature]] | None,
     script: dict[str, str] | None,
     conn: socket.socket,
     addr: Any,
@@ -253,14 +293,7 @@ def _serve_session(
     # A peer may send GET_SIGNATURE before HELLO. The CLI closes the connection
     # after the reply, and a benchmark sends HELLO next.
     while hello is not None and hello.get("type") == FrameType.GET_SIGNATURE:
-        channel.send(
-            FrameType.SIGNATURE,
-            {
-                "signature": endpoint.signature.model_dump(mode="json"),
-                "sdk_version": _sdk_commit(),
-                "script": script,
-            },
-        )
+        channel.send(FrameType.SIGNATURE, _signature_reply(endpoint, signatures, script))
         hello = channel.recv()
     if hello is None:
         return False
@@ -283,8 +316,7 @@ def _serve_session(
     payload = HelloPayload.model_validate(hello["payload"])
     benchmark = _received_benchmark(payload.benchmark, emit)
 
-    signature = endpoint.signature
-    resolved = _resolve_pipeline(pipeline, benchmark)
+    resolved, signature = _resolve_pipeline(pipeline, benchmark, endpoint.signature)
     if not _gate(signature, benchmark, resolved, emit):
         return True
 
@@ -379,15 +411,20 @@ def _gate(
 
 
 def _resolve_pipeline(
-    pipeline: Pipeline | Callable[[Benchmark], Pipeline] | None,
+    pipeline: _PipelineSource,
     benchmark: Benchmark,
-) -> Pipeline:
-    """Turn the `pipeline` argument into a concrete Pipeline for this benchmark."""
+    signature: PolicySignature,
+) -> tuple[Pipeline, PolicySignature]:
+    """The pipeline for this benchmark and the signature that the pairing check uses.
+
+    The signature is the matchmaker's, or else `signature`, the endpoint's.
+    """
     if pipeline is None:
-        return Pipeline()
+        return Pipeline(), signature
     if isinstance(pipeline, Pipeline):
-        return pipeline
-    return pipeline(benchmark)
+        return pipeline, signature
+    resolved = pipeline(benchmark)
+    return (resolved, signature) if isinstance(resolved, Pipeline) else resolved
 
 
 @runtime_checkable
@@ -584,7 +621,8 @@ class BenchmarkResult:
 def serve(
     endpoint: PolicyEndpoint,
     *,
-    pipeline: Pipeline | Callable[[Benchmark], Pipeline] | None = None,
+    pipeline: _PipelineSource = None,
+    signatures: Sequence[tuple[Embodiment, PolicySignature]] | None = None,
     host: str = "127.0.0.1",
     port: int,
     # TODO: max_workers is now ignored, but kept for backwards compatibility. Remove it
@@ -605,10 +643,16 @@ def serve(
     One connection's failure is confined to its worker thread. A KeyboardInterrupt
     stops accepting and gives all in-flight workers one second in total to finish.
 
-    `pipeline` may be None (empty pipeline), a callable invoked per connection with
-    the benchmark (the dynamic-injection hook — the pipeline arrives with the job),
-    or a `Pipeline` used as-is. `on_event` is called from worker threads, so a custom
-    sink must be concurrency-safe.
+    `pipeline` may be None (empty pipeline), a callable invoked per connection with the
+    benchmark (the dynamic-injection hook — the pipeline arrives with the job), or a
+    `Pipeline` used as-is. A callable may return the pipeline with the signature that
+    the pairing check uses in place of the endpoint's. `signatures` pairs each robot that
+    the server serves with its signature, and the reply to GET_SIGNATURE carries them
+    under `signatures`, so that a benchmark renders only the cameras that each of its
+    embodiments needs. The reply's `signature` then lists the
+    cameras of every signature in `signatures`, for a benchmark that reads only
+    `signature`. The reply leaves the key out when `signatures` is None. `on_event` is
+    called from worker threads, so a custom sink must be concurrency-safe.
     """
     emit = on_event
     script = _serving_script()
@@ -625,7 +669,7 @@ def serve(
                 conn, addr = listener.accept()
                 worker = threading.Thread(
                     target=_serve_connection,
-                    args=(endpoint, pipeline, script, conn, addr, emit),
+                    args=(endpoint, pipeline, signatures, script, conn, addr, emit),
                     daemon=True,
                 )
                 workers.append(worker)
@@ -648,7 +692,7 @@ def evaluate(
     reset: Callable[[], ResetResult],
     step: Callable[[Action], StepResult],
     *,
-    pipeline: Pipeline | Callable[[Benchmark], Pipeline] | None = None,
+    pipeline: _PipelineSource = None,
     episodes: int,
     max_steps: int,
     on_event: Callable[[str], None] = _emit,
@@ -674,8 +718,7 @@ def evaluate(
             the connection without READY in the same case.
     """
     emit = on_event
-    resolved = _resolve_pipeline(pipeline, benchmark)
-    signature = endpoint.signature
+    resolved, signature = _resolve_pipeline(pipeline, benchmark, endpoint.signature)
     if not _gate(signature, benchmark, resolved, emit):
         raise ValueError("policy rejected the pairing (incompatible)")
     emit("policy confirmed the pairing (ready)")
@@ -709,6 +752,25 @@ def evaluate(
         session.close()
 
 
+def _signatures_by_robot(
+    pairings: Sequence[Pairing],
+) -> list[tuple[Embodiment, PolicySignature]]:
+    """The robot of each pairing's benchmark, with the signature of that pairing.
+
+    A robot that two pairings pair with different signatures is left out, because a
+    benchmark asks for the signatures before it says which benchmark it is.
+    """
+    by_robot: dict[str, tuple[Embodiment, PolicySignature]] = {}
+    differing: set[str] = set()
+    for pairing in pairings:
+        robot = pairing.benchmark.embodiment
+        key = robot.model_dump_json(include={"action", "proprioception"})
+        signature = pairing.checked_signature
+        if by_robot.setdefault(key, (robot, signature))[1] != signature:
+            differing.add(key)
+    return [paired for key, paired in by_robot.items() if key not in differing]
+
+
 def launch_server(
     pairings: Sequence[Pairing],
     *,
@@ -723,25 +785,29 @@ def launch_server(
 ) -> None:
     """Build the shared policy from one-or-more pairings and serve it.
 
-    The reusable launcher body, factored out of any CLI: assert every pairing shares
-    one profile (one loaded model serves them all), build the endpoint once (falling
-    back to `default_weights` when `weights` is None), resolve the pipeline (a single
-    pairing serves its own; several build the benchmark->pipeline matchmaker), and hand
-    it to `serve`. Raises `ValueError` (from `assert_shared_profile`) rather than
-    calling `sys.exit`, so a CLI can translate it to its own exit code.
+    The reusable launcher body, factored out of any CLI: assert every pairing shares one
+    profile (one loaded model serves them all), build the endpoint once (falling back to
+    `default_weights` when `weights` is None), resolve the pipeline (a single pairing
+    without its own signature serves its own pipeline; otherwise the matchmaker picks
+    each benchmark's pipeline and signature), and hand it to `serve`. Raises
+    `ValueError` (from `assert_shared_profile`) rather than calling `sys.exit`, so a CLI
+    can translate it to its own exit code.
 
     All `pairings` must share the same profile. `weights` falls back to that profile's
     `default_weights` when None; `device` autodetects when None.
     """
     profile = assert_shared_profile(p.profile for p in pairings)
     endpoint = profile.load(weights if weights is not None else profile.default_weights, device)
-    if len(pairings) == 1:
+    if len(pairings) == 1 and pairings[0].signature is None:
         pipeline = pairings[0].pipeline
     else:
-        pipeline = multi_pairing_pipeline((p.benchmark, p.pipeline) for p in pairings)
+        pipeline = multi_pairing_pipeline(
+            (p.benchmark, p.pipeline, p.checked_signature) for p in pairings
+        )
     serve(
         endpoint,
         pipeline=pipeline,
+        signatures=_signatures_by_robot(pairings),
         host=host,
         port=port,
         on_event=on_event,

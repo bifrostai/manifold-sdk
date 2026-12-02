@@ -151,6 +151,19 @@ class ActionRange(BaseModel):
         return self
 
 
+class BenchmarkEmbodiment(BaseModel):
+    """One robot of a benchmark that lists several: its embodiment, cameras and range.
+
+    Each field means what the field of the same name on `Benchmark` means.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    embodiment: Embodiment
+    sensors: list[Camera]
+    action_range: ActionRange | None = None
+
+
 class Benchmark(BaseModel):
     """An embodiment in a task, with the sensors it publishes.
 
@@ -176,6 +189,13 @@ class Benchmark(BaseModel):
     or a higher one. A name with an `a` suffix runs only on that exact compute capability,
     and one with an `f` suffix only on GPUs of the same family. It is None when the
     benchmark does not declare the list. The benchmark does not send it to the policy.
+
+    `embodiments` lists each robot of a benchmark whose tasks use several robots, and is
+    None for a benchmark with one robot. No two entries share an embodiment name. The
+    top-level `embodiment`, `sensors` and `action_range` equal the first entry, so that a
+    reader that does not know `embodiments` reads a valid spec of one robot.
+    `for_embodiment` returns the spec of one entry. The other values hold for every
+    entry.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -189,6 +209,7 @@ class Benchmark(BaseModel):
     max_steps: int | None = Field(default=None, ge=1)
     image_format: ImageFormat | None = None
     gpu_architectures: tuple[GpuArchitecture, ...] | None = Field(default=None, min_length=1)
+    embodiments: tuple[BenchmarkEmbodiment, ...] | None = Field(default=None, min_length=1)
 
     @field_validator("gpu_architectures")
     @classmethod
@@ -207,6 +228,27 @@ class Benchmark(BaseModel):
                 f"action_range has {len(self.action_range.low)} values and the action "
                 f"has {expected}"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _check_embodiments(self) -> Benchmark:
+        """Require distinct embodiment names, a top level equal to the first, and valid entries."""
+        if self.embodiments is None:
+            return self
+        names = [entry.embodiment.name for entry in self.embodiments]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            raise ValueError(f"embodiment names {repeated} appear more than once")
+        first = self.embodiments[0]
+        differing = [
+            field
+            for field in ("embodiment", "sensors", "action_range")
+            if getattr(self, field) != getattr(first, field)
+        ]
+        if differing:
+            raise ValueError(f"{differing} must equal the first entry of embodiments")
+        for name in names[1:]:
+            self.for_embodiment(name)
         return self
 
     @classmethod
@@ -288,6 +330,28 @@ class Benchmark(BaseModel):
             raise TypeError(f"{self!r} has no gripper action to target")
         return gripper
 
+    @property
+    def embodiment_names(self) -> tuple[str, ...]:
+        """The name of each embodiment, in the order of `embodiments`."""
+        if self.embodiments is None:
+            return (self.embodiment.name,)
+        return tuple(entry.embodiment.name for entry in self.embodiments)
+
+    def for_embodiment(self, name: str) -> Benchmark:
+        """The spec of the embodiment `name` alone, with `embodiments` None.
+
+        A spec of one robot returns itself for its own embodiment. A name that the spec
+        does not list raises `ValueError`.
+        """
+        if name not in self.embodiment_names:
+            raise ValueError(
+                f"{self.name} has no embodiment {name!r}; it has {list(self.embodiment_names)}"
+            )
+        if self.embodiments is None:
+            return self
+        entry = next(entry for entry in self.embodiments if entry.embodiment.name == name)
+        return Benchmark.model_validate({**dict(self), **dict(entry), "embodiments": None})
+
     def with_sensors(self, names: set[CameraName]) -> Benchmark:
         """The same benchmark publishing only the sensors in `names`, in its own order.
 
@@ -301,8 +365,33 @@ class Benchmark(BaseModel):
         sensors = [sensor for sensor in self.sensors if sensor.name in names]
         return self.model_copy(update={"sensors": sensors})
 
+    def with_embodiment_sensors(self, names: Mapping[str, set[CameraName]]) -> Benchmark:
+        """The same benchmark with each embodiment in `names` publishing only those sensors.
+
+        `names` maps an embodiment name to the sensors that the embodiment keeps, in the
+        same way as `with_sensors`. An embodiment that `names` leaves out keeps every
+        sensor.
+        """
+        if self.embodiments is None:
+            kept = names.get(self.embodiment.name)
+            return self if kept is None else self.with_sensors(kept)
+        entries = tuple(
+            entry.model_copy(
+                update={
+                    "sensors": self.for_embodiment(entry.embodiment.name)
+                    .with_sensors(names[entry.embodiment.name])
+                    .sensors
+                }
+            )
+            if entry.embodiment.name in names
+            else entry
+            for entry in self.embodiments
+        )
+        return self.model_copy(update={"sensors": entries[0].sensors, "embodiments": entries})
+
 
 __all__ = [
     "ActionRange",
     "Benchmark",
+    "BenchmarkEmbodiment",
 ]
