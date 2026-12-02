@@ -69,9 +69,9 @@ class _GenesisEpisodeCache:
     each scene body to its link's index in the rigid solver. `parts` maps the solver
     index of each touch link to its kind, `ARM` or `GRIPPER`, and `pads` maps the
     solver index of each finger pad's link to the pad's body name. `things` maps the
-    solver index of each link outside the robot that has a name to that name and to
-    whether the link is an object. `robot` is the robot's entity, and `arm_dofs` and
-    `gripper_dofs` index its degrees of freedom.
+    solver index of each link outside the robot that has a name, or whose entity has
+    one, to that name and to whether the link is an object. `robot` is the robot's
+    entity, and `arm_dofs` and `gripper_dofs` index its degrees of freedom.
     """
 
     scene: Any
@@ -176,9 +176,10 @@ class GenesisSimulator(Simulator):
             is_robot = entity is robot
             entity_name = names.get(id(entity))
             for link in entity.links:
-                role, label = self._link_label(link, entity_name, is_robot=is_robot)
-                if label is not None:
-                    things[link.idx] = (label, role is ReplaySceneBodyRole.OBJECT)
+                role, label = self._link_label(entity, link, entity_name, is_robot=is_robot)
+                thing = label if label is not None or is_robot else entity_name
+                if thing is not None:
+                    things[link.idx] = (thing, role is ReplaySceneBodyRole.OBJECT)
                 if isinstance(entity.morph, gs.morphs.Plane) or not link.vgeoms:
                     continue
                 name = self._body_name(entity, link, entity_name, is_robot=is_robot)
@@ -329,19 +330,25 @@ class GenesisSimulator(Simulator):
 
     @staticmethod
     def _link_label(
-        link: Any, entity_name: str | None, *, is_robot: bool
+        entity: Any, link: Any, entity_name: str | None, *, is_robot: bool
     ) -> tuple[ReplaySceneBodyRole, str | None]:
         """The link's role, and the task's name for it.
 
-        A robot link has no name for the task. A link that cannot move is a fixture under
-        its entity's name, or `TABLE` for an unnamed entity. A link that can move is an
-        object under its entity's name, or has no name for an unnamed entity.
+        A robot link has no name for the task. A link of an entity whose base cannot move
+        is a fixture under its entity's name, or `TABLE` for an unnamed entity that cannot
+        move. A free entity's base link is an object under its entity's name, and the
+        entity's other links are objects with no name, as a hinged lid is. A moving link
+        of an unnamed entity is an object with no name.
         """
         if is_robot:
             return ReplaySceneBodyRole.ROBOT, None
         if link.is_fixed:
             return ReplaySceneBodyRole.FIXTURE, entity_name or TABLE
-        return ReplaySceneBodyRole.OBJECT, entity_name
+        if entity_name is not None and entity.links[0].is_fixed:
+            return ReplaySceneBodyRole.FIXTURE, entity_name
+        if link is entity.links[0]:
+            return ReplaySceneBodyRole.OBJECT, entity_name
+        return ReplaySceneBodyRole.OBJECT, None
 
     @staticmethod
     def _body_name(entity: Any, link: Any, entity_name: str | None, *, is_robot: bool) -> str:

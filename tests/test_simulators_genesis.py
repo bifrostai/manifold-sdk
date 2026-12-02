@@ -187,6 +187,27 @@ def test_each_drawn_link_is_a_body_named_by_the_attribute_that_holds_its_entity(
     assert bodies["entity7_baselink"].object is None
 
 
+def test_a_moving_link_is_part_of_a_fixed_entity_and_an_unnamed_part_of_a_free_one():
+    env = _scene(_contacts((1, 12, 1.0), (1, 14, 1.0)))
+    task = _task(env)
+    carton = _entity(8, [_link(11, "base", fixed=True), _link(12, "flap")])
+    pot = _entity(9, [_link(13, "body"), _link(14, "lid")])
+    task.scene.rigid_solver.entities.extend([carton, pot])
+    task.carton, task.pot = carton, pot
+    simulator = _attached(env)
+
+    labels = {body.name: (body.role, body.object) for body in simulator.replay_bodies(0)}
+
+    assert labels["carton_base"] == (ReplaySceneBodyRole.FIXTURE, "carton")
+    # A flap moves on its carton, so it is a part of the carton, not an object.
+    assert labels["carton_flap"] == (ReplaySceneBodyRole.FIXTURE, "carton")
+    assert labels["pot_body"] == (ReplaySceneBodyRole.OBJECT, "pot")
+    # A hinged part of an object stays an object with no name of its own.
+    assert labels["pot_lid"] == (ReplaySceneBodyRole.OBJECT, None)
+    # A touch of either moving link is a touch of its entity.
+    assert simulator.replay_contacts(0) == {(ARM, "carton"), (ARM, "pot")}
+
+
 def test_a_part_keeps_its_vertices_its_pose_in_the_link_and_its_colour():
     simulator = _attached(_scene())
 
