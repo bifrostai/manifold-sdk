@@ -19,7 +19,11 @@ from manifold.embodiments import FRANKA_EE_DELTA, FRANKA_MOBILE_WHOLE_BODY, PAND
 
 # Read off the package directory, not off `ALL`, so a newly added file is checked
 # whether or not the catalog has been told about it.
-MODULES = sorted(module.name for module in pkgutil.iter_modules(manifold.embodiments.__path__))
+MODULES = sorted(
+    module.name
+    for module in pkgutil.iter_modules(manifold.embodiments.__path__)
+    if not module.ispkg
+)
 
 
 @pytest.mark.parametrize("embodiment", EMBODIMENTS, ids=lambda embodiment: embodiment.name)
