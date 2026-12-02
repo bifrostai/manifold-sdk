@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, TypeVar
 
 from manifold.core.benchmark import Benchmark
+from manifold.core.embodiment import Embodiment
 from manifold.core.pipeline import Pipeline
 
 if TYPE_CHECKING:
@@ -32,6 +33,11 @@ def multi_pairing_pipeline(
     collide on the same `(name, embodiment)` key (an ambiguous mount the dispatcher
     could not resolve deterministically).
 
+    The dispatch takes the pairing of the advertised benchmark whose robot has the same
+    action and proprioception as the advertised one, because a benchmark and a policy
+    may name the same robot differently. It reads the robot's name only to choose
+    between two pairings of the same robot.
+
     `pairings` is the `(benchmark, pipeline)` values this server mounts; each
     benchmark's `(name, embodiment.name)` must be unique across the set. The returned
     callable maps an advertised `Benchmark` to its `Pipeline`, raising `ValueError`
@@ -39,8 +45,9 @@ def multi_pairing_pipeline(
     `pairings` is empty, or if two pairings collide on the same `(name,
     embodiment.name)` key.
     """
+    mounts = list(pairings)
     by_identity: dict[tuple[str, str], Pipeline] = {}
-    for benchmark, pipeline in pairings:
+    for benchmark, pipeline in mounts:
         key = (benchmark.name, benchmark.embodiment.name)
         if key in by_identity:
             raise ValueError(
@@ -54,18 +61,34 @@ def multi_pairing_pipeline(
         raise ValueError("multi_pairing_pipeline needs at least one (benchmark, pipeline) pair")
 
     def dispatch(benchmark: Benchmark) -> Pipeline:
-        key = (benchmark.name, benchmark.embodiment.name)
-        pipeline = by_identity.get(key)
-        if pipeline is None:
-            known = ", ".join(f"{n!r}/{e!r}" for n, e in sorted(by_identity))
-            raise ValueError(
-                f"Runner advertised benchmark {benchmark.name!r} "
-                f"(embodiment {benchmark.embodiment.name!r}) but no pairing covers "
-                f"it. Known (benchmark, embodiment) pairs for this server: {known}"
-            )
-        return pipeline
+        drivers = [
+            (mounted, pipeline)
+            for mounted, pipeline in mounts
+            if mounted.name == benchmark.name
+            and _is_same_robot(mounted.embodiment, benchmark.embodiment)
+        ]
+        named = [
+            (mounted, pipeline)
+            for mounted, pipeline in drivers
+            if mounted.embodiment.name == benchmark.embodiment.name
+        ]
+        if len(drivers) == 1:
+            return drivers[0][1]
+        if len(named) == 1:
+            return named[0][1]
+        known = ", ".join(f"{n!r}/{e!r}" for n, e in sorted(by_identity))
+        raise ValueError(
+            f"Runner advertised benchmark {benchmark.name!r} "
+            f"(embodiment {benchmark.embodiment.name!r}): {len(drivers)} pairings drive "
+            f"its robot, and {len(named)} of them have its name. Known (benchmark, "
+            f"embodiment) pairs for this server: {known}"
+        )
 
     return dispatch
+
+
+def _is_same_robot(first: Embodiment, second: Embodiment) -> bool:
+    return first.action == second.action and first.proprioception == second.proprioception
 
 
 def assert_shared_profile(profiles: Iterable[_Profile]) -> _Profile:
