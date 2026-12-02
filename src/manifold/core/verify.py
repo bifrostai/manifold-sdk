@@ -39,6 +39,7 @@ from manifold.core.embodiment import (
     JointActionSpace,
     JointObservationSpec,
     Proprioception,
+    SignalActionSpace,
     ValueSpec,
 )
 from manifold.core.native_layout import (
@@ -662,7 +663,7 @@ def _compare_composite_action(
 ) -> None:
     """Compare a whole-body action group by group, under `action.<group>`.
 
-    Torso and base values must arrive unchanged, and the mode slot on the same side
+    Torso, base and signal values must arrive unchanged, and the mode slot on the same side
     of its cut. Further probes move every gripper to its other end with the mode slot
     high, then put the mode slot low and at 0.25. A chain that changes the groups'
     kinds or order, or the mode slot, goes to `not_checked`.
@@ -728,9 +729,9 @@ def _compare_composite_groups(
 ) -> list[_GroupPair]:
     """Compare each group of a probe; return the groups that the closed probe can check.
 
-    Those are the arm groups whose arms paired, with a gripper on both sides. A torso
-    or base group whose spec changes across the chain (its command, frame or width)
-    has no ground truth on the far side, so it goes to `not_checked`.
+    Those are the arm groups whose arms paired, with a gripper on both sides. A torso,
+    base or signal group whose spec changes across the chain (its command, frame, width
+    or signals) has no ground truth on the far side, so it goes to `not_checked`.
     """
     closable: list[_GroupPair] = []
     for pair in _paired_groups(policy_action, bench_action):
@@ -747,7 +748,7 @@ def _compare_composite_groups(
             _compare_joint_arms(
                 f"{pair.prefix}.joints", f"{pair.prefix}.gripper", source, src, target, dst, checks
             )
-        elif isinstance(source, BodyActionSpace):
+        elif isinstance(source, (BodyActionSpace, SignalActionSpace)):
             if source == target:
                 _compare_position(pair.prefix, src, dst, checks, what="values")
             else:
@@ -1441,8 +1442,8 @@ def _probe_composite(spec: CompositeActionSpace, *, openness: float) -> list[flo
     """A composite probe: each group's probe in order, with the mode slot where declared.
 
     Every slot differs from every other, so any swap shows. Arm groups are offset by
-    0.05 each, turn a tenth further each, and alternate gripper ends. Torso and base
-    slots get distinct negative values inside (-1, 1), so a unit clip keeps them.
+    0.05 each, turn a tenth further each, and alternate gripper ends. Torso, base and
+    signal slots get distinct negative values inside (-1, 1), so a unit clip keeps them.
     """
     arms: dict[int, list[float]] = {}
     for index, group in enumerate(spec.groups):
@@ -1456,14 +1457,18 @@ def _probe_composite(spec: CompositeActionSpace, *, openness: float) -> list[flo
             )
     taken = [value for values in arms.values() for value in values]
     # Spread the body values over (-0.95, -0.35), however many there are.
-    slots = sum(g.expected_length() for g in spec.groups if isinstance(g, BodyActionSpace))
+    slots = sum(
+        g.expected_length()
+        for g in spec.groups
+        if isinstance(g, (BodyActionSpace, SignalActionSpace))
+    )
     step = 0.6 / (slots + 1)
     out: list[float] = []
     candidate = -0.35
     for index, group in enumerate(spec.groups):
         if isinstance(group, (EEActionSpace, JointActionSpace)):
             out.extend(arms[index])
-        elif isinstance(group, BodyActionSpace):
+        elif isinstance(group, (BodyActionSpace, SignalActionSpace)):
             for _ in range(group.expected_length()):
                 candidate -= step
                 while any(abs(candidate - value) < 1e-3 for value in taken):

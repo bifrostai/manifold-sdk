@@ -58,6 +58,13 @@ side each arm's delta is added to the arm's previous target, and on its low side
 to its measured pose. Every part of the body acts on every step. See ADR 0010.
 _Avoid_: control mode, base mode, base switch
 
+**task signal** - a value that a policy sends to the task, not to the robot, such as
+TennisRally's `strike_ready`. Each signal has a name and a threshold, and it is on
+while its value is above the threshold. The benchmark passes the value on each step
+unchanged, and the task decides what an on signal does. Declared in a
+`SignalActionSpace` group of a whole-body action. See ADR 0010.
+_Avoid_: trigger, flag, command bit
+
 **base pose** - the pose of a mobile robot's base: a position then a rotation, in a
 declared frame. Sent under the `base_pose` state key. See ADR 0010.
 _Avoid_: base position, base rotation, odometry
