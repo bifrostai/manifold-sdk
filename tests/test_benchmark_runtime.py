@@ -1536,6 +1536,63 @@ def test_a_robot_that_reports_no_base_pose_never_navigates(tmp_path):
     assert _navigating(tmp_path, FRANKA_JOINT_ABSOLUTE, observations) == [[]] * 3
 
 
+def _two_mobile_frankas():
+    from manifold.core import Robot, compose
+    from manifold.embodiments.parts import GENESIS_FRANKA_ARM, GENESIS_FRANKA_GRIPPER, MOBILE_BASE
+
+    robot = Robot(arm=GENESIS_FRANKA_ARM, end_effector=GENESIS_FRANKA_GRIPPER, base=MOBILE_BASE)
+    return compose(robot, robot)
+
+
+def _two_bases(first_x: float, second_x: float) -> Observation:
+    """An observation of two mobile bases, at `first_x` and `second_x` metres."""
+    still = [0.0, 0.0, 0.0, 1.0]
+    return Observation(
+        sensors={"agentview": np.zeros((4, 4, 3), dtype=np.uint8)},
+        state={"base_pose": np.array([first_x, 0.0, 0.0, *still, second_x, 0.0, 0.0, *still])},
+    )
+
+
+def test_each_base_of_two_navigates_on_its_own(tmp_path):
+    raw = _raw_config({"type": "single"})
+    raw["spec"] = {**raw["spec"], "embodiment": _two_mobile_frankas().model_dump(mode="json")}
+    recorder = _ReplayRecorder(BenchmarkConfig.model_validate(raw), None, 0)
+    observations = [_two_bases(0, 0), _two_bases(0, 0.02), _two_bases(0.02, 0.02)]
+    recorder.begin(tmp_path, 0, observations[0], {}, ())
+    for index, observation in enumerate(observations[1:], start=1):
+        recorder.record(None, observation, (), success=False, done=index == 2)
+    recorder.end()
+    log = read_replay_log(replay_log_path(tmp_path, 0))
+
+    assert [
+        [
+            (event.base, event.is_active)
+            for event in step.events
+            if isinstance(event, NavigatingEvent)
+        ]
+        for step in log.steps
+    ] == [[], [("1", True)], [("0", True), ("1", False)]]
+
+
+def test_the_replay_charts_the_command_of_each_base_and_arm(tmp_path):
+    embodiment = _two_mobile_frankas()
+    raw = _raw_config({"type": "single"})
+    raw["spec"] = {**raw["spec"], "embodiment": embodiment.model_dump(mode="json")}
+    recorder = _ReplayRecorder(BenchmarkConfig.model_validate(raw), None, 0)
+    values = np.arange(embodiment.action.expected_length(), dtype=np.float32)
+    recorder.begin(tmp_path, 0, _two_bases(0, 0), {}, ())
+    recorder.record(Action(values=values), _two_bases(0, 0), (), success=False, done=True)
+    recorder.end()
+    scalars = read_replay_log(replay_log_path(tmp_path, 0)).steps[-1].scalars
+
+    # Each robot reads its base's three values, then its arm's seven.
+    assert [scalars[f"base_{axis}"] for axis in ("x", "y", "yaw")] == [0.0, 1.0, 2.0]
+    assert [scalars[f"ee_pos_{axis}"] for axis in "xyz"] == [3.0, 4.0, 5.0]
+    assert [scalars[f"base_{axis}_1"] for axis in ("x", "y", "yaw")] == [10.0, 11.0, 12.0]
+    assert [scalars[f"ee_pos_{axis}_1"] for axis in "xyz"] == [13.0, 14.0, 15.0]
+    assert (scalars["gripper/0"], scalars["gripper/1"]) == (9.0, 19.0)
+
+
 def test_a_listed_failure_type_is_recorded_and_named_in_the_header(tmp_path) -> None:
     raw = _raw_config({"type": "single"})
     raw["replay"] = {**raw["replay"], "failure_types": ["slip_drop"]}
