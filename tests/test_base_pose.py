@@ -717,3 +717,53 @@ def test_a_chain_verify_cannot_reproduce_is_not_checked() -> None:
     assert report.ok, report.reasons
     assert not any(c.name.startswith("observation.ee_pose") for c in report.checks)
     assert any("cannot reproduce" in reason for reason in report.not_checked)
+
+
+def test_a_base_pose_holds_a_pose_for_each_base():
+    bases = EEObservationSpec(rotation=RotationFormat.QUATERNION, frame=Frame.WORLD, arm_count=2)
+
+    assert Proprioception(base_pose=bases).base_pose == bases
+    assert bases.expected_length() == 14
+
+
+def test_a_base_pose_refuses_a_gripper():
+    with pytest.raises(ValidationError, match="no gripper"):
+        Proprioception(
+            base_pose=EEObservationSpec(
+                rotation=RotationFormat.QUATERNION, gripper=GripperObservationSpec(dim=2)
+            )
+        )
+
+
+def _two_bases(rotation: RotationFormat = RotationFormat.QUATERNION) -> Proprioception:
+    return Proprioception(
+        ee_pose=EEObservationSpec(
+            rotation=RotationFormat.QUATERNION,
+            gripper=GripperObservationSpec(dim=2),
+            arm_count=2,
+            frame=Frame.WORLD,
+        ),
+        base_pose=EEObservationSpec(rotation=rotation, frame=Frame.WORLD, arm_count=2),
+    )
+
+
+def test_verify_checks_each_base_pose_of_two_bases() -> None:
+    report = verify(_policy(_two_bases()), _benchmark(_two_bases()), Pipeline())
+
+    assert report.ok, report.reasons
+    for base in (0, 1):
+        assert _check(report, f"observation.base_pose.position[{base}]").passed
+        assert _check(report, f"observation.base_pose.rotation[{base}]").passed
+
+
+def test_verify_passes_a_rotation_re_encode_of_two_base_poses() -> None:
+    pipeline = Pipeline(
+        observation=[ProprioRotationAdapter(RotationFormat.AXIS_ANGLE, channel="base_pose")]
+    )
+
+    report = verify(
+        _policy(_two_bases(RotationFormat.AXIS_ANGLE)), _benchmark(_two_bases()), pipeline
+    )
+
+    assert report.ok, report.reasons
+    assert _check(report, "observation.base_pose.rotation[1]").passed

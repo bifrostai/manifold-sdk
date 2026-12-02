@@ -163,6 +163,27 @@ def test_dynamic_frame_rebase_rebases_every_arm() -> None:
     _assert_every_arm_alike(out, len(_POSE_ARM), 2, _POSE_ARM)
 
 
+def test_dynamic_frame_rebase_rebases_each_arm_against_its_own_base() -> None:
+    ee = EEObservationSpec(rotation=_Q, frame=Frame.WORLD, arm_count=2)
+    bases = EEObservationSpec(rotation=_Q, frame=Frame.WORLD, arm_count=2)
+    source = ObservationSpace(proprioception=Proprioception(ee_pose=ee, base_pose=bases))
+    adapter = DynamicFrameRebaseAdapter(Frame.WORLD, Frame.BASE)
+    arm = [0.4, 0.1, 0.3, 0.0, 0.0, 0.0, 1.0]
+    at_origin = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+    shifted = [0.5, -0.25, 0.1, 0.0, 0.0, 0.0, 1.0]
+    observation = Observation(
+        state={
+            "ee_pose": np.asarray(arm * 2, dtype=np.float32),
+            "base_pose": np.asarray(at_origin + shifted, dtype=np.float32),
+        }
+    )
+
+    out = np.asarray(adapter.adapt(observation, source=source).state["ee_pose"])
+
+    assert np.allclose(out[:3], [0.4, 0.1, 0.3], atol=1e-6)
+    assert np.allclose(out[7:10], [-0.1, 0.35, 0.2], atol=1e-6)
+
+
 def test_observed_gripper_remaps_every_arm() -> None:
     source = _pose_space(encoding=GripperFormat.SIGNED)
     observation = Observation(state={"ee_pose": np.asarray(_POSE_ARM * 2, dtype=np.float32)})

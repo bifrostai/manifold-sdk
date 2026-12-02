@@ -53,8 +53,8 @@ embodiment, whose action puts the signal group after the robot's groups.
 
 ## Decision: proprioception gains the base pose and the torso joints
 
-Proprioception gains `base_pose` (a position then a rotation, in a declared frame)
-and `torso_pos` (joints, no gripper). Each is a new value under its own state key,
+Proprioception gains `base_pose` (a position then a rotation, in a declared frame,
+for each mobile base) and `torso_pos` (joints, no gripper). Each is a new value under its own state key,
 so each is additive.
 
 ## Consequences
