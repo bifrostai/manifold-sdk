@@ -37,6 +37,7 @@ from manifold.core.embodiment import (
     TaskSignal,
     UnifiedActionSpace,
 )
+from manifold.core.embodiment.robot import Arm, Base, Gripper, Hand, Robot, compose
 from manifold.core.names import (
     CameraName,
     ControlMode,
@@ -79,7 +80,9 @@ __all__ = [
     "ActionGroup",
     "ActionRange",
     "ActionSpace",
+    "Arm",
     "Assemble",
+    "Base",
     "BatchAxis",
     "Benchmark",
     "BodyActionSpace",
@@ -106,8 +109,10 @@ __all__ = [
     "EndEffectorType",
     "Frame",
     "GpuArchitecture",
+    "Gripper",
     "GripperFormat",
     "GripperObservationSpec",
+    "Hand",
     "JointActionSpace",
     "JointObservationSpec",
     "LaneKey",
@@ -126,6 +131,7 @@ __all__ = [
     "PolicySignature",
     "Proprioception",
     "Report",
+    "Robot",
     "RotationFormat",
     "Sensor",
     "SignalActionSpace",
@@ -138,6 +144,7 @@ __all__ = [
     "VerifyCheck",
     "VerifyReport",
     "check_compatibility",
+    "compose",
     "probe_observation",
     "verify",
 ]
