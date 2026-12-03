@@ -118,13 +118,16 @@ class GpuArchitecture(StrEnum):
 
 
 class ActionRange(BaseModel):
-    """The values that a benchmark accepts in one action, with one entry for each value.
+    """The values of one action, with one entry for each value.
+
+    A benchmark states the values that it accepts, and a policy states the values that it
+    sends.
 
     `low` and `high` bound each value. `scale` is how far one unit of each value moves
-    the robot, in metres for a position and in radians for a rotation, for a benchmark
-    that scales the action that it receives. A value without a unit, such as a gripper
-    command, has a scale of 1. `scale` is None when the benchmark reads each value in
-    metres and radians already.
+    the robot, in metres for a position and in radians for a rotation, for an action
+    that is scaled. A value without a unit, such as a gripper command, has a scale of 1.
+    `scale` is None when each value is in metres and radians already, which pairing
+    treats as a scale of 1 for every value.
 
     For example, robosuite's OSC controller clips each value to -1 to 1, and one unit
     moves the arm 0.05 m or turns it 0.5 rad.
@@ -159,7 +162,8 @@ class Benchmark(BaseModel):
 
     `action_range` declares the values that the embodiment's action accepts, so that a
     policy author can scale the policy's output to them. It is None when the benchmark
-    declares no range. Pairing does not compare it.
+    declares no range. Pairing compares its `scale` with the scale in the policy's
+    `PolicySignature.action_range`, and does not compare `low` or `high` (ADR 0013).
 
     `step_seconds`, `max_steps` and `image_format` state how the benchmark runs, so that
     a policy author can match them: the simulated time between two steps, the step limit
