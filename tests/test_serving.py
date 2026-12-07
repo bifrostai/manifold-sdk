@@ -652,3 +652,34 @@ def test_a_server_refuses_a_benchmark_newer_than_its_protocol(monkeypatch) -> No
     )
     assert closed is True
     assert any("newer than this server" in event for event in events)
+
+
+def test_the_gate_logs_a_warning_for_an_unstated_action_scale() -> None:
+    from manifold.core import (
+        ActionRange,
+        Benchmark,
+        EEActionSpace,
+        Embodiment,
+        GripperFormat,
+        Pipeline,
+        PolicySignature,
+        Proprioception,
+        RotationFormat,
+    )
+    from manifold.core.names import EmbodimentName
+    from manifold.recipes.serving import _gate
+
+    action = EEActionSpace(
+        rotation=RotationFormat.AXIS_ANGLE, gripper=GripperFormat.SIGNED, delta=True
+    )
+    benchmark = Benchmark(
+        name="suite",
+        embodiment=Embodiment(
+            name=EmbodimentName.FRANKA_EE_DELTA, action=action, proprioception=Proprioception()
+        ),
+        action_range=ActionRange(low=(-1.0,) * 7, high=(1.0,) * 7, scale=(0.05,) * 7),
+    )
+    signature = PolicySignature(action_space=action, instruction=False)
+    lines: list[str] = []
+    assert _gate(signature, benchmark, Pipeline(), lines.append)
+    assert any(line.startswith("  warning: the policy states no action range") for line in lines)

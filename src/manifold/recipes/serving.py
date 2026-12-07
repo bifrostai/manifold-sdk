@@ -364,6 +364,8 @@ def _gate(
     report = check_compatibility(signature, benchmark, pipeline)
     verified = verify(signature, benchmark, pipeline)
     emit(f"check_compatibility: {report.status.value}")
+    for warning in report.warnings:
+        emit(f"  warning: {warning}")
     if report.lossless is not None:
         n_obs, n_act = len(pipeline.observation), len(pipeline.action)
         emit(
