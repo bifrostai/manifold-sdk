@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 from pydantic import BaseModel
 
@@ -35,7 +36,6 @@ from manifold.core.benchmark import ActionRange, Benchmark
 from manifold.core.observation_space import ObservationSpace
 from manifold.core.pipeline import Pipeline
 from manifold.core.policy import PolicySignature
-from manifold.lib.compat import StrEnum
 
 # The relative difference below which two scales count as equal, so that a scale
 # computed by arithmetic, such as 1 / 20, equals the same scale written out.

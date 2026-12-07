@@ -10,11 +10,10 @@ what they mean from the rubric (ADR 0009).
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, field_validator
-
-from manifold.lib.compat import StrEnum
 
 # The name every benchmark gives the robot's gripper.
 _GRIPPER = "gripper"

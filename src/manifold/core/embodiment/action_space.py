@@ -10,13 +10,13 @@ step. `PolicySignature` declares how many actions a model predicts in a call
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Annotated, Any, Literal
+from enum import StrEnum
+from typing import Annotated, Any, Literal, assert_never
 
 from pydantic import Field, model_validator
 
 from manifold.core.conventions import Frame, GripperFormat, RotationFormat, ee_step_layout
 from manifold.core.embodiment.spec import ValueSpec
-from manifold.lib.compat import StrEnum, assert_never
 
 
 def _reject_chunk_size(data: Any) -> Any:

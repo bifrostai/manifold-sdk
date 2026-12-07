@@ -46,14 +46,14 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 # Rules added beyond ruff's defaults, with reasons:
 #   E, F  — pycodestyle + pyflakes: the correctness/style baseline (ruff's default).
 #   I     — isort: stable import order.
 #   B     — bugbear: likely bugs (mutable defaults, loop-var capture, ...).
-#   UP    — pyupgrade: keep syntax current for the py310 target.
+#   UP    — pyupgrade: keep syntax current for the py311 target.
 #   N     — pep8-naming: consistent casing across the public API surface.
 #   SIM   — simplify: flag redundant control flow / comprehensions.
 #   RUF   — ruff's own lints (mutable class attrs, unused noqa, ...).
@@ -97,12 +97,12 @@ pythonpath = ["."]
 # `src` holds the `manifold` package; `.` lets a test resolve the `tests`
 # package (the shared `_rotation_fixtures`).
 root = ["src", "."]
-python-version = "3.10"
+python-version = "3.11"
 
 # IDE configuration only; `just check` type-checks with ty. Standard mode with
 # missing-stub reports off suppresses them for scipy and msgpack, which do not
 # ship type information; the wire codec is dynamically typed by design.
 [tool.basedpyright]
 typeCheckingMode = "standard"
-pythonVersion = "3.10"
+pythonVersion = "3.11"
 reportMissingTypeStubs = false

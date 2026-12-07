@@ -14,12 +14,12 @@ are extrinsic, matching the conventions here.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import assert_never
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from manifold.core.conventions import CameraAxes, RotationFormat
-from manifold.lib.compat import assert_never
 
 # A camera's OpenGL axes and its OpenCV axes differ by a half turn about its x axis,
 # which keeps x and flips y and z. The flip is its own inverse.
