@@ -23,6 +23,8 @@ from __future__ import annotations
 from manifold.core.conventions import GripperFormat
 from manifold.core.embodiment import (
     Embodiment,
+    EndEffector,
+    EndEffectorType,
     JointActionSpace,
     JointObservationSpec,
     Proprioception,
@@ -39,5 +41,9 @@ ALOHA_AGILEX_JOINT_ABSOLUTE = Embodiment(
     ),
     proprioception=Proprioception(
         joint_pos=JointObservationSpec(dof=12, gripper=GripperFormat.UNSIGNED, arm_count=2),
+    ),
+    end_effectors=(
+        EndEffector(name="0", end_effector_type=EndEffectorType.GRIPPER),
+        EndEffector(name="1", end_effector_type=EndEffectorType.GRIPPER),
     ),
 )

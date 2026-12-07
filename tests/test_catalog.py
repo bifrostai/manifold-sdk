@@ -4,11 +4,18 @@ import pkgutil
 import pytest
 
 import manifold.embodiments
-from manifold.core.conventions import GripperFormat
-from manifold.core.embodiment import CompositeActionSpace, EEActionSpace, Embodiment
+from manifold.core.conventions import Frame, GripperFormat
+from manifold.core.embodiment import (
+    BodyActionSpace,
+    CompositeActionSpace,
+    EEActionSpace,
+    Embodiment,
+    EndEffectorType,
+    JointActionSpace,
+)
 from manifold.core.names import ControlMode, EmbodimentName
 from manifold.embodiments import ALL as EMBODIMENTS
-from manifold.embodiments import FRANKA_EE_DELTA, PANDA_OMRON_WHOLE_BODY
+from manifold.embodiments import FRANKA_EE_DELTA, FRANKA_MOBILE_WHOLE_BODY, PANDA_OMRON_WHOLE_BODY
 
 # Read off the package directory, not off `ALL`, so a newly added file is checked
 # whether or not the catalog has been told about it.
@@ -24,6 +31,31 @@ def test_an_embodiments_module_constant_and_name_agree(embodiment: Embodiment) -
     module = importlib.import_module(f"manifold.embodiments.{embodiment.name}")
     assert getattr(module, embodiment.name.upper()) is embodiment
     assert getattr(manifold.embodiments, embodiment.name.upper()) is embodiment
+
+
+def _arms_with_grippers(embodiment: Embodiment) -> int:
+    """The arms of the embodiment's action that end in a gripper command."""
+    action = embodiment.action
+    groups = action.groups if isinstance(action, CompositeActionSpace) else (action,)
+    return sum(
+        group.arm_count
+        for group in groups
+        if isinstance(group, (EEActionSpace, JointActionSpace)) and group.gripper is not None
+    )
+
+
+@pytest.mark.parametrize("embodiment", EMBODIMENTS, ids=lambda embodiment: embodiment.name)
+def test_each_embodiment_declares_a_gripper_for_each_arm_with_a_gripper_command(
+    embodiment: Embodiment,
+) -> None:
+    assert embodiment.end_effectors is not None
+    grippers = [
+        end_effector.name
+        for end_effector in embodiment.end_effectors
+        if end_effector.end_effector_type is EndEffectorType.GRIPPER
+    ]
+    # A gripper is named by its arm's position among the arms, as the replay names it.
+    assert grippers == [str(position) for position in range(_arms_with_grippers(embodiment))]
 
 
 def test_every_embodiment_in_the_catalog_has_a_distinct_name() -> None:
@@ -58,6 +90,7 @@ def test_embodiment_names_keep_the_strings_that_registered_versions_pair_on():
         "droid_joint_absolute",
         "franka_ee_delta",
         "franka_joint_absolute",
+        "franka_mobile_whole_body",
         "panda_omron_whole_body",
         "rby1_wuji2_joint_absolute",
         "widowx_ee_delta",
@@ -112,3 +145,13 @@ def test_panda_omron_declares_its_whole_body():
     ]
     widths = [getattr(proprio, field) for field in proprio.spec_fields()]
     assert sum(spec.expected_length() for spec in widths if spec is not None) == 24
+
+
+def test_the_mobile_franka_moves_its_base_from_the_mount_point_then_its_arm():
+    action = FRANKA_MOBILE_WHOLE_BODY.action
+
+    assert isinstance(action, CompositeActionSpace)
+    assert action.slices() == [("mobile_base", 0, 3), ("ee", 3, 10)]
+    base = action.groups[0]
+    assert isinstance(base, BodyActionSpace)
+    assert base.frame is Frame.MOUNT

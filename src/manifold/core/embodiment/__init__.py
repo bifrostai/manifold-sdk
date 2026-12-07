@@ -18,7 +18,7 @@ The pieces live in submodules — `spec` (the shared value-spec base),
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from manifold.core.embodiment.action_space import (
     ActionGroup,
@@ -32,6 +32,7 @@ from manifold.core.embodiment.action_space import (
     ModeCut,
     UnifiedActionSpace,
 )
+from manifold.core.embodiment.end_effector import EndEffector, EndEffectorType
 from manifold.core.embodiment.proprioception import (
     EEObservationSpec,
     GripperObservationSpec,
@@ -48,6 +49,12 @@ class Embodiment(BaseModel):
     Reusable across benchmarks. A benchmark references an embodiment and adds
     sensors and task signals; a policy declares the action space it was trained
     to drive, which a check compares against this embodiment's `action`.
+
+    `end_effectors` lists what ends each of the robot's arms, such as a gripper or a
+    dexterous hand, and no two share a name. An empty list declares a robot with none.
+    It is None when the embodiment does not declare them. A benchmark does not send it
+    to the policy, so a policy on an older SDK never receives a type that it does not
+    know.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -55,6 +62,19 @@ class Embodiment(BaseModel):
     name: EmbodimentName
     action: ActionSpace
     proprioception: Proprioception
+    end_effectors: tuple[EndEffector, ...] | None = None
+
+    @field_validator("end_effectors")
+    @classmethod
+    def _require_distinct_end_effector_names(
+        cls, end_effectors: tuple[EndEffector, ...] | None
+    ) -> tuple[EndEffector, ...] | None:
+        """Refuse two end effectors with one name."""
+        names = [end_effector.name for end_effector in end_effectors or ()]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            raise ValueError(f"end effector names {repeated} appear more than once")
+        return end_effectors
 
 
 __all__ = [
@@ -67,6 +87,8 @@ __all__ = [
     "EEActionSpace",
     "EEObservationSpec",
     "Embodiment",
+    "EndEffector",
+    "EndEffectorType",
     "GripperObservationSpec",
     "JointActionSpace",
     "JointObservationSpec",

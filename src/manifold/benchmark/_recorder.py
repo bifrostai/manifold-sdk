@@ -1,4 +1,4 @@
-"""The replay that the Client writes for each episode of a benchmark.
+"""The recorder that writes a replay for each episode of a benchmark.
 
 Each frame contains the config's cameras, the instruction, the events panel, the
 scalars and the events. If the config has a simulator, a frame also contains the
@@ -23,8 +23,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from manifold.benchmark.simulators import GRIPPER, bounding_box_part
+from manifold.benchmark.simulators import HAND, bounding_box_part
 from manifold.core.conventions import RotationFormat, ee_step_layout
+from manifold.core.embodiment import EndEffectorType
 from manifold.core.embodiment.action_space import (
     CompositeActionSpace,
     EEActionSpace,
@@ -62,6 +63,7 @@ from manifold.replay import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from manifold.benchmark.config import BenchmarkConfig
@@ -202,15 +204,20 @@ def _fitted(values: Any, length: int) -> np.ndarray:
     return fitted
 
 
-def _plot_name(event: FactEvent) -> str:
-    """The fact event's plot name, such as `bowl_1_on_plate_1`."""
-    fields = event.model_dump(mode="json", exclude={"is_active", "order"})
+def _plot_name(event: FactEvent, end_effector_types: Mapping[str, EndEffectorType]) -> str:
+    """The fact event's plot name, such as `bowl_1_on_plate_1` or `cup_hand_touching_left`.
+
+    A gripper event of a declared hand, such as `left`, reads `hand` in place of `gripper`.
+    """
+    fields = event.model_dump(mode="json", exclude={"is_active", "order", "end_effector"})
     kind = fields.pop("event_type")
     if "objects" in fields:
         return "_".join([kind, *fields["objects"]])
     if "reference" in fields:
         return f"{fields['object']}_{kind}_{fields['reference']}"
     if "gripper" in fields:
+        end_effector_type = end_effector_types.get(fields["gripper"], EndEffectorType.GRIPPER)
+        kind = kind.replace("gripper", end_effector_type)
         return f"{fields['object']}_{kind}_{fields['gripper']}"
     return f"{fields['object']}_{kind}"
 
@@ -223,6 +230,11 @@ class _ReplayRecorder:
         self._simulator = simulator
         self._env_id = env_id
         self._action = config.spec.embodiment.action
+        # The type of each declared end effector, such as `hand`, by its name.
+        self._end_effector_types = {
+            end_effector.name: end_effector.end_effector_type
+            for end_effector in config.spec.embodiment.end_effectors or ()
+        }
         arm = _arm_action(self._action)
         self._arm = arm[0] if arm is not None else None
         self._arm_slice = arm[1] if arm is not None else slice(0)
@@ -244,7 +256,7 @@ class _ReplayRecorder:
         self._navigating = False
         self._succeeded = False
         self._previous: tuple[np.ndarray, np.ndarray] | None = None
-        self._touching: frozenset[tuple[str, str]] = frozenset()
+        self._touching: frozenset[tuple[str, str, str]] = frozenset()
         touch_links = getattr(config.simulator, "touch_links", None) or {}
         # The hand and the thumb flag of each hand link. When the config has hand links,
         # the recorder records each hand's touches and grasps of the task's objects as that
@@ -256,6 +268,11 @@ class _ReplayRecorder:
             if not isinstance(part, str)
         }
         self._hands = sorted({hand for hand, _ in self._hand_links.values()})
+        # The gripper's finger pads, if the simulator reports their contacts. With pads, a
+        # gripper grasps an object only when both pads touch it. Without them, it grasps
+        # whatever its `GripperTouchingEvent` says it touches. The config lists one pair of
+        # pads, and the rule uses that pair for every gripper.
+        self._pads = frozenset(simulator.replay_finger_pads() if simulator is not None else ())
         # The task's object for each object body in the episode's scene, set by `begin`.
         self._object_bodies: dict[str, str] = {}
         self._objects: frozenset[str] = frozenset()
@@ -363,11 +380,15 @@ class _ReplayRecorder:
         self._step += 1
         self._succeeded = self._succeeded or success
         contacts = self._contacts()
+        pad_touches = frozenset((part, thing) for part, thing in contacts if part in self._pads)
+        contacts -= pad_touches
         poses = self._simulator.replay_poses(self._env_id) if self._simulator is not None else {}
         recorded = [
             *self._gripper_commanded_events(action),
             *self._navigating_events(observation),
-            *self._events_to_write((*events, *self._hand_facts(contacts)), action),
+            *self._events_to_write(
+                (*events, *self._hand_facts(contacts)), action, self._pinched(pad_touches)
+            ),
             *self._hand_grasp_events(contacts, poses),
             *self._touch_events(contacts),
         ]
@@ -393,7 +414,9 @@ class _ReplayRecorder:
         if self._log is None:
             return
         lines = [
-            line for event in events if (line := rerun_panel_line(event, self._step)) is not None
+            line
+            for event in events
+            if (line := rerun_panel_line(event, self._step, self._end_effector_types)) is not None
         ]
         text = {"instruction": observation.instruction or ""}
         if lines:
@@ -515,22 +538,28 @@ class _ReplayRecorder:
         """`TouchingEvent` for each robot part that started or stopped touching a body.
 
         The result leaves out a hand's touches of the task's objects, because `_hand_facts`
-        records them as the gripper touching the object. The result records a hand's other
-        touches as touches by `GRIPPER`.
+        records them as that hand touching the object. The result records a hand's other
+        touches as touches by `HAND`, with the hand's name.
         """
         touching = frozenset(
-            (GRIPPER if part in self._hand_links else part, thing)
+            (HAND, self._hand_links[part][0], thing)
+            if part in self._hand_links
+            else (part, "", thing)
             for part, thing in contacts
             if not (part in self._hand_links and thing in self._objects)
         )
         events: list[ManifoldEvent] = [
             *(
-                TouchingEvent(object=part, reference=thing, is_active=True)
-                for part, thing in sorted(touching - self._touching)
+                TouchingEvent(
+                    object=part, reference=thing, end_effector=hand or None, is_active=True
+                )
+                for part, hand, thing in sorted(touching - self._touching)
             ),
             *(
-                TouchingEvent(object=part, reference=thing, is_active=False)
-                for part, thing in sorted(self._touching - touching)
+                TouchingEvent(
+                    object=part, reference=thing, end_effector=hand or None, is_active=False
+                )
+                for part, hand, thing in sorted(self._touching - touching)
             ),
         ]
         self._touching = touching
@@ -606,15 +635,31 @@ class _ReplayRecorder:
             return values[:position], float("nan")
         return values[:position], _yaw(quaternion)
 
+    def _pinched(self, pad_touches: frozenset[tuple[str, str]]) -> frozenset[str]:
+        """The names of the things that both finger pads touch.
+
+        The result is empty when the simulator reports no finger pads.
+        """
+        if not self._pads:
+            return frozenset()
+        return frozenset.intersection(
+            *(frozenset(thing for part, thing in pad_touches if part == pad) for pad in self._pads)
+        )
+
     def _events_to_write(
-        self, events: tuple[ManifoldEvent, ...], action: Any
+        self,
+        events: tuple[ManifoldEvent, ...],
+        action: Any,
+        pinched: frozenset[str] = frozenset(),
     ) -> list[ManifoldEvent]:
         """The fact events that changed, the other events, and `GraspedEvent`.
 
         This method writes a `FactEvent` on the first frame if it is active, and later
-        when its `is_active` changes. A gripper grasps an object while its
-        `GripperTouchingEvent` for the object is active and the policy commands that
-        gripper shut. This method writes a `GraspedEvent` when that state changes.
+        when its `is_active` changes. A gripper grasps an object while the policy tells it
+        to close and both of its finger pads touch the object, as `pinched` lists. When the
+        simulator reports no finger pads, a gripper grasps an object while the policy tells
+        it to close and its `GripperTouchingEvent` for the object is active. This method
+        writes a `GraspedEvent` each time a gripper starts or stops grasping an object.
 
         Raises:
             ValueError: If a gripper event names a gripper that the action and the hands
@@ -639,7 +684,8 @@ class _ReplayRecorder:
         for latest in self._latest.values():
             if not isinstance(latest, GripperTouchingEvent):
                 continue
-            grasped = latest.is_active and self._commanded_shut.get(latest.gripper, False)
+            held = latest.object in pinched if self._pads else latest.is_active
+            grasped = held and self._commanded_shut.get(latest.gripper, False)
             recorded += self._grasp_change(latest.gripper, latest.object, grasped=grasped)
         return recorded
 
@@ -868,7 +914,7 @@ class _ReplayRecorder:
         ]
         scalars += [
             RerunScalar(
-                f"facts/{_plot_name(event)}",
+                f"facts/{_plot_name(event, self._end_effector_types)}",
                 RerunTab.TASK,
                 float(event.is_active),
                 None,
@@ -880,7 +926,9 @@ class _ReplayRecorder:
             []
             if self._charted is None
             else [
-                _plot_name(event) for key, event in self._latest.items() if key not in self._charted
+                _plot_name(event, self._end_effector_types)
+                for key, event in self._latest.items()
+                if key not in self._charted
             ]
         )
         if uncharted and not self._warned_uncharted:

@@ -30,13 +30,18 @@ from manifold.benchmark._client import (
     _upright_image_pipeline,
     request_policy_cameras,
 )
-from manifold.benchmark._replay import _boxed, _ReplayRecorder
+from manifold.benchmark._recorder import _boxed, _plot_name, _ReplayRecorder
 from manifold.benchmark._service import _log_unsupported_versions, make_service
 from manifold.benchmark.hooks import _check_hooks, _fill_optional_hooks
-from manifold.benchmark.simulators import Simulator
+from manifold.benchmark.simulators import Simulator, make_simulator
 from manifold.core.benchmark import Benchmark
 from manifold.core.conventions import GripperFormat
-from manifold.core.embodiment import CompositeActionSpace, JointActionSpace, UnifiedActionSpace
+from manifold.core.embodiment import (
+    CompositeActionSpace,
+    EndEffectorType,
+    JointActionSpace,
+    UnifiedActionSpace,
+)
 from manifold.core.sensor import Camera, CameraOrientation, ChannelOrder
 from manifold.core.values import Action, Observation
 from manifold.embodiments import DROID_JOINT_ABSOLUTE, FRANKA_JOINT_ABSOLUTE, PANDA_OMRON_WHOLE_BODY
@@ -249,7 +254,7 @@ def test_the_spec_may_leave_out_the_gpu_architectures():
     assert spec.gpu_architectures == ("sm_86", "compute_86")
 
 
-def test_the_hello_leaves_out_the_gpu_architectures(monkeypatch):
+def test_the_hello_leaves_out_the_gpu_architectures_and_end_effectors(monkeypatch):
     sent = []
     replies = [{"type": FrameType.READY, "payload": {}}]
     channel = types.SimpleNamespace(
@@ -262,7 +267,14 @@ def test_the_hello_leaves_out_the_gpu_architectures(monkeypatch):
     )
     monkeypatch.setattr(_client.FrameChannel, "from_socket", staticmethod(lambda _s: channel))
     raw = _raw_config({"type": "single"})
-    raw["spec"] = {**raw["spec"], "gpu_architectures": ["sm_86"]}
+    raw["spec"] = {
+        **raw["spec"],
+        "gpu_architectures": ["sm_86"],
+        "embodiment": {
+            **raw["spec"]["embodiment"],
+            "end_effectors": [{"name": "0", "end_effector_type": "gripper"}],
+        },
+    }
     benchmark = BenchmarkConfig.model_validate(raw).spec
 
     _ClientPolicyConnection("policy:9000", benchmark, "raw")
@@ -270,6 +282,8 @@ def test_the_hello_leaves_out_the_gpu_architectures(monkeypatch):
     ((frame_type, payload),) = sent
     assert frame_type is FrameType.HELLO
     assert "gpu_architectures" not in payload["benchmark"]
+    assert "end_effectors" not in payload["benchmark"]["embodiment"]
+    assert payload["benchmark"]["embodiment"]["name"] == benchmark.embodiment.name
 
 
 def test_a_hooks_file_must_define_its_services_hooks():
@@ -910,6 +924,121 @@ class _Simulator(Simulator):
         return [RerunScalar("joint_torques/0", RerunTab.PHYSICS, self._x, None)]
 
 
+class _PadSimulator(_Simulator):
+    """A simulator that reports its finger pads' contacts, one set from `pad_contacts` per step."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pad_contacts: list[frozenset[tuple[str, str]]] = []
+
+    def replay_finger_pads(self):
+        return ("left_pad", "right_pad")
+
+    def replay_contacts(self, env_id):
+        return self.pad_contacts.pop(0) if self.pad_contacts else frozenset()
+
+
+class _ShutGripper(_Gripper):
+    """Tells the gripper to open, then to close for the rest of the episode."""
+
+    def __init__(self, address: str, benchmark: object, image_format: str) -> None:
+        super().__init__(address, benchmark, image_format)
+        self._commands = iter([1.0, 0.0, 0.0])
+
+
+def _pad_grasps(tmp_path, monkeypatch, pad_contacts, policy=_Gripper) -> list[list[str]]:
+    """The event names of each frame of `_touching_hooks`, with pad contacts as listed."""
+    simulator = _PadSimulator()
+    simulator.pad_contacts = list(pad_contacts)
+    session = _Session(_task(tmp_path, (0,)))
+    _run_client(
+        _config({"type": "single"}),
+        _touching_hooks(),
+        session,
+        monkeypatch,
+        policy,
+        simulator=simulator,
+    )
+    ((_, artifacts),) = session.completed
+    log = read_replay_log(artifacts[0][0])
+    return [[type(event).__name__ for event in step.events] for step in log.steps]
+
+
+_BOTH_PADS = frozenset({("left_pad", "toy"), ("right_pad", "toy")})
+
+
+def test_a_gripper_with_pads_grasps_what_both_pads_touch_while_shut(tmp_path, monkeypatch):
+    # The gripper is told to close at step 2 and to open at step 3.
+    events = _pad_grasps(tmp_path, monkeypatch, [_BOTH_PADS] * 3)
+
+    assert events == [
+        ["EpisodeStartedEvent"],
+        ["GripperTouchingEvent"],
+        ["GripperCommandedEvent", "NoteEvent", "GraspedEvent"],
+        ["GripperCommandedEvent", "GraspedEvent", "EpisodeEndedEvent"],
+    ]
+
+
+def test_one_pad_on_an_object_is_no_grasp(tmp_path, monkeypatch):
+    # The hooks still say the gripper touches the toy, but only one pad does.
+    events = _pad_grasps(tmp_path, monkeypatch, [frozenset({("left_pad", "toy")})] * 3)
+
+    assert "GraspedEvent" not in {name for step in events for name in step}
+
+
+def test_a_grasp_ends_when_a_pad_lets_go_while_the_gripper_is_still_shut(tmp_path, monkeypatch):
+    events = _pad_grasps(
+        tmp_path,
+        monkeypatch,
+        [_BOTH_PADS, _BOTH_PADS, frozenset({("right_pad", "toy")})],
+        _ShutGripper,
+    )
+
+    # The gripper is still told to close at step 3, so the grasp ends only because the left
+    # pad lets go.
+    assert [step.count("GraspedEvent") for step in events] == [0, 0, 1, 1]
+    assert "GripperCommandedEvent" not in events[3]
+    grasps = [
+        event.is_active
+        for step in read_replay_log(replay_log_path(tmp_path, 0)).steps
+        for event in step.events
+        if isinstance(event, GraspedEvent)
+    ]
+    assert grasps == [True, False]
+
+
+def test_make_simulator_gives_a_mujoco_simulator_the_configs_finger_pads():
+    raw = _raw_config({"type": "single"})
+    raw["replay"]["finger_pads"] = [
+        {"body": "left_finger", "offset": [0.0, 0.0, 0.04]},
+        {"body": "right_finger", "offset": [0.0, 0.0, 0.04]},
+    ]
+    raw["simulator"] = {
+        "name": "mujoco",
+        "path": "sim",
+        "cameras": {},
+        "geom_groups": [1],
+        "arm_prefix": "robot0_",
+        "gripper_prefix": "gripper0_",
+        "robot_prefixes": ["robot0_", "gripper0_"],
+        "contact_prefixes": ["gripper0_"],
+        "object_body_suffix": "_main",
+    }
+
+    simulator = make_simulator(BenchmarkConfig.model_validate(raw))
+
+    assert simulator is not None
+    assert simulator.replay_finger_pads() == ("left_finger", "right_finger")
+
+
+def test_a_pads_touches_write_no_touch_lines(tmp_path, monkeypatch):
+    events = _pad_grasps(
+        tmp_path, monkeypatch, [frozenset({("left_pad", "table"), ("right_pad", "toy")})] * 3
+    )
+
+    assert "TouchingEvent" not in {name for step in events for name in step}
+
+
 def test_the_replay_holds_the_simulators_scene_images_and_scalars(tmp_path, monkeypatch):
     simulator = _Simulator()
     session = _Session(_task(tmp_path, (0,)))
@@ -1498,9 +1627,19 @@ _HAND_LINKS = {
 }
 
 
-def _hand_steps(tmp_path, simulator: _HandSimulator, steps: int) -> list[list[Any]]:
-    """Record `steps` steps with the hand links, and return each frame's events."""
+_HANDS = [
+    {"name": "left", "end_effector_type": "hand"},
+    {"name": "right", "end_effector_type": "hand"},
+]
+
+
+def _hand_config(end_effectors: list[dict[str, str]] | None = _HANDS) -> dict[str, Any]:
+    """A raw config with the hand links, which declares `end_effectors`."""
     raw = _raw_config({"type": "single"})
+    raw["spec"] = {
+        **raw["spec"],
+        "embodiment": {**raw["spec"]["embodiment"], "end_effectors": end_effectors},
+    }
     raw["simulator"] = {
         "name": "isaacsim",
         "path": "env.unwrapped",
@@ -1511,7 +1650,12 @@ def _hand_steps(tmp_path, simulator: _HandSimulator, steps: int) -> list[list[An
         "camera_far_clip": None,
         "touch_links": _HAND_LINKS,
     }
-    recorder = _ReplayRecorder(BenchmarkConfig.model_validate(raw), simulator, 0)
+    return raw
+
+
+def _hand_steps(tmp_path, simulator: _HandSimulator, steps: int) -> list[list[Any]]:
+    """Record `steps` steps with the hand links, and return each frame's events."""
+    recorder = _ReplayRecorder(BenchmarkConfig.model_validate(_hand_config()), simulator, 0)
     recorder.begin(tmp_path, 0, _observation(0), {}, ())
     for step in range(1, steps + 1):
         recorder.record(None, _observation(step), (), success=False, done=step == steps)
@@ -1528,9 +1672,11 @@ def _grasps(frames: list[list[Any]]) -> list[tuple[int, str, bool]]:
     ]
 
 
-def test_a_hands_touch_of_an_object_is_the_gripper_touching_it(tmp_path):
+def test_a_hands_touches_are_named_by_the_hand(tmp_path):
     simulator = _HandSimulator()
-    simulator.hand_contacts = [frozenset({("left_index", "cube"), ("left_index", "table")})]
+    simulator.hand_contacts = [
+        frozenset({("left_index", "cube"), ("left_index", "table"), ("right_thumb", "table")})
+    ]
 
     frames = _hand_steps(tmp_path, simulator, 2)
 
@@ -1542,16 +1688,18 @@ def test_a_hands_touch_of_an_object_is_the_gripper_touching_it(tmp_path):
         [],
         [
             GripperTouchingEvent(gripper="left", object="cube", is_active=True),
-            TouchingEvent(object="gripper", reference="table", is_active=True),
+            TouchingEvent(object="hand", reference="table", end_effector="left", is_active=True),
+            TouchingEvent(object="hand", reference="table", end_effector="right", is_active=True),
         ],
         [
             GripperTouchingEvent(gripper="left", object="cube", is_active=False),
-            TouchingEvent(object="gripper", reference="table", is_active=False),
+            TouchingEvent(object="hand", reference="table", end_effector="left", is_active=False),
+            TouchingEvent(object="hand", reference="table", end_effector="right", is_active=False),
         ],
     ]
 
 
-def test_a_hands_touch_of_a_soft_object_is_the_gripper_touching_it(tmp_path):
+def test_a_hands_touch_of_a_soft_object_is_that_hand_touching_it(tmp_path):
     simulator = _HandSimulator()
     simulator.soft_objects = ("bag",)
     simulator.hand_contacts = [frozenset({("left_index", "bag")})]
@@ -1567,6 +1715,22 @@ def test_a_hands_touch_of_a_soft_object_is_the_gripper_touching_it(tmp_path):
         [GripperTouchingEvent(gripper="left", object="bag", is_active=True)],
         [GripperTouchingEvent(gripper="left", object="bag", is_active=False)],
     ]
+
+
+def test_a_declared_hands_chart_reads_hand():
+    event = GripperTouchingEvent(gripper="left", object="cube", is_active=True)
+
+    assert _plot_name(event, {"left": EndEffectorType.HAND}) == "cube_hand_touching_left"
+    assert _plot_name(event, {}) == "cube_gripper_touching_left"
+
+
+def test_a_config_refuses_a_touch_link_hand_that_it_does_not_declare():
+    with pytest.raises(ValidationError, match=r"names the hands \['right'\]"):
+        BenchmarkConfig.model_validate(_hand_config(_HANDS[:1]))
+
+
+def test_a_config_that_declares_no_end_effectors_may_have_hand_links():
+    BenchmarkConfig.model_validate(_hand_config(None))
 
 
 def test_the_replay_header_lists_the_configs_fingertip_pads_and_step_length(tmp_path):

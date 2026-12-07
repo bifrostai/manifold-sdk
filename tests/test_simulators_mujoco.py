@@ -9,8 +9,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from manifold.benchmark.config import BenchmarkConfig
 from manifold.benchmark.simulators import Simulator
 from manifold.benchmark.simulators.mujoco import BenchmarkMujocoSimulatorConfig, MujocoSimulator
+from manifold.embodiments import DROID_JOINT_ABSOLUTE
 from manifold.replay import ReplaySceneBodyRole
 
 _BOX = 6
@@ -50,6 +52,37 @@ _CONFIG = BenchmarkMujocoSimulatorConfig(
     contact_prefixes=("gripper0_",),
     object_body_suffix="_main",
 )
+
+
+def _benchmark(finger_pads: tuple[str, ...] = ()) -> BenchmarkConfig:
+    """A benchmark config on `_CONFIG` whose replay has the finger pads `finger_pads`."""
+    return BenchmarkConfig.model_validate(
+        {
+            "benchmark": {"version": "0.0.1", "rubric": "rubric.json"},
+            "upstream": {
+                "repo": "https://example.com/libero",
+                "commit": "abc",
+                "patches": [],
+                "path": "/opt/upstream",
+                "data": "/data/libero",
+            },
+            "service": {"type": "single"},
+            "extras": {},
+            "env": {"num_envs": 1},
+            "run": {"seed": 0, "max_steps": 5, "step_seconds": 0.05, "image_format": "jpeg"},
+            "simulator": _CONFIG.model_dump(mode="json"),
+            "replay": {
+                "cameras": ["agentview"],
+                "finger_pads": [{"body": pad, "offset": [0.0, 0.0, 0.0]} for pad in finger_pads],
+            },
+            "spec": {
+                "name": "libero",
+                "embodiment": DROID_JOINT_ABSOLUTE.model_dump(mode="json"),
+                "sensors": [{"name": "agentview", "shape": [4, 6, 3]}],
+                "instruction": True,
+            },
+        }
+    )
 
 
 def _env(geoms: list[dict], joints: tuple[tuple[str, int], ...] = ()) -> SimpleNamespace:
@@ -102,7 +135,7 @@ def _env(geoms: list[dict], joints: tuple[tuple[str, int], ...] = ()) -> SimpleN
 
 
 def _attached(env: SimpleNamespace) -> MujocoSimulator:
-    simulator = MujocoSimulator(_CONFIG)
+    simulator = MujocoSimulator(_CONFIG, _benchmark())
     simulator.attach(env, [0])
     return simulator
 
@@ -191,6 +224,56 @@ def test_the_contacts_name_the_arm_and_the_gripper_and_what_each_presses_on(monk
     assert simulator.replay_contacts(0) == {("arm", "bowl"), ("gripper", "table")}
 
 
+def test_each_finger_pad_names_its_touches_of_the_tasks_objects_too(monkeypatch):
+    env = _env(
+        [
+            {"body": "gripper0_leftfinger", "group": 1},
+            {"body": "gripper0_finger_joint1_tip", "group": 1},
+            {"body": "gripper0_rightfinger", "group": 1},
+            {"body": "bowl_main", "group": 1},
+            {"body": "study_table", "group": 1},
+        ],
+        joints=(("bowl_joint0", 4),),
+    )
+    # The tip, body 2, is attached below the left finger, body 1.
+    env.env.sim.model.body_parentid = np.array([0, 0, 1, 0, 0, 0])
+    # Geom i is on body i + 1: the left finger, its tip, the right finger, the bowl and
+    # the table.
+    pairs = [(1, 3), (2, 3), (0, 4)]
+    data = env.env.sim.data
+    data.ncon = len(pairs)
+    data.contact = [SimpleNamespace(geom1=first, geom2=second) for first, second in pairs]
+
+    def contact_force(_model, _data, index, wrench):
+        wrench[0] = 1.0
+
+    monkeypatch.setitem(
+        sys.modules, "mujoco", SimpleNamespace(mjtGeom=mjtGeom, mj_contactForce=contact_force)
+    )
+    simulator = MujocoSimulator(
+        _CONFIG, _benchmark(("gripper0_leftfinger", "gripper0_rightfinger"))
+    )
+    simulator.attach(env, [0])
+    simulator.replay_bodies(0)
+
+    assert simulator.replay_finger_pads() == ("gripper0_leftfinger", "gripper0_rightfinger")
+    # The gripper's other contacts are reported as before: the table, but not the bowl.
+    assert simulator.replay_contacts(0) == {
+        ("gripper0_leftfinger", "bowl"),
+        ("gripper0_rightfinger", "bowl"),
+        ("gripper0_leftfinger", "table"),
+        ("gripper", "table"),
+    }
+
+
+def test_a_finger_pad_missing_from_the_model_is_an_error():
+    simulator = MujocoSimulator(_CONFIG, _benchmark(("gripper0_leftfinger", "gripper0_pad")))
+    simulator.attach(_env([{"body": "gripper0_leftfinger", "group": 1}]), [0])
+
+    with pytest.raises(ValueError, match="gripper0_pad"):
+        simulator.replay_bodies(0)
+
+
 def test_a_drawn_plane_is_left_out_of_the_scene():
     simulator = _attached(_env([{"body": "floor", "group": 1, "type": _PLANE}]))
 
@@ -255,7 +338,7 @@ def test_each_read_uses_the_handle_that_the_env_has_now():
 
 
 def test_a_mujoco_handle_holds_one_env():
-    simulator = MujocoSimulator(_CONFIG)
+    simulator = MujocoSimulator(_CONFIG, _benchmark())
 
     with pytest.raises(ValueError, match="one env"):
         simulator.attach(_env([]), [0, 1])

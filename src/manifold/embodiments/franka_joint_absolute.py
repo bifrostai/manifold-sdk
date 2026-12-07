@@ -21,6 +21,8 @@ from manifold.core.conventions import Frame, GripperFormat, RotationFormat
 from manifold.core.embodiment import (
     EEObservationSpec,
     Embodiment,
+    EndEffector,
+    EndEffectorType,
     JointActionSpace,
     JointObservationSpec,
     Proprioception,
@@ -43,4 +45,5 @@ FRANKA_JOINT_ABSOLUTE = Embodiment(
         # rather than silently fed base-frame values.
         ee_pose=EEObservationSpec(rotation=RotationFormat.AXIS_ANGLE, frame=Frame.BASE),
     ),
+    end_effectors=(EndEffector(name="0", end_effector_type=EndEffectorType.GRIPPER),),
 )

@@ -17,7 +17,7 @@ from manifold.lib.compat import assert_never
 from manifold.replay import ReplayMesh, ReplayScenePart
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     import numpy as np
 
@@ -36,6 +36,7 @@ TABLE = "table"
 # The robot parts in a contact.
 ARM = "arm"
 GRIPPER = "gripper"
+HAND = "hand"
 
 
 def bounding_box_part(parts: list[ReplayScenePart]) -> ReplayScenePart:
@@ -51,6 +52,35 @@ def bounding_box_part(parts: list[ReplayScenePart]) -> ReplayScenePart:
         position=((low + high) / 2.0).astype(np.float32),
         color=parts[0].color,
     )
+
+
+def touches(
+    first: int,
+    second: int,
+    things: Mapping[int, tuple[str, bool]],
+    parts: Mapping[int, str],
+    pads: Mapping[int, str],
+) -> set[tuple[str, str]]:
+    """Each robot part or finger pad in a contact, with the name of the body it touches.
+
+    `first` and `second` are the contact's two bodies. `things` maps each body that a
+    robot part can touch to its name and to whether it is one of the task's objects.
+    `parts` maps a robot body to `ARM` or `GRIPPER`, and `pads` maps a finger pad's body
+    to the pad's body name. The result leaves out `GRIPPER` with one of the task's
+    objects, because the hooks record those contacts. It includes a finger pad's
+    contacts with those objects.
+    """
+    found = set()
+    for mine, other in ((first, second), (second, first)):
+        thing = things.get(other)
+        if thing is None:
+            continue
+        found.update(
+            (name, thing[0])
+            for name in (parts.get(mine), pads.get(mine))
+            if name is not None and not (name == GRIPPER and thing[1])
+        )
+    return found
 
 
 class Simulator(ABC):
@@ -139,13 +169,24 @@ class Simulator(ABC):
         An extra camera is in the scene but absent from the spec.
         """
 
+    def replay_finger_pads(self) -> tuple[str, ...]:
+        """The body names of the gripper's finger pads, if `replay_contacts` reports them.
+
+        A simulator that reports them lists each pad's contacts under the pad's body name,
+        including contacts with the task's objects. A simulator that does not report them
+        returns an empty tuple.
+        """
+        return ()
+
     @abstractmethod
     def replay_contacts(self, env_id: int) -> frozenset[tuple[str, str]]:
         """Each robot part that touches a scene body in env `env_id` now, with the body.
 
-        A part is `ARM`, `GRIPPER`, or the name of a hand link, and a body is its scene
-        name. The result leaves out the gripper touching the task's objects, because the
-        hooks record those as events, but includes a hand link's touches of them.
+        A part is `ARM`, `GRIPPER`, the name of a hand link, or the name of a finger pad
+        from `replay_finger_pads`, and a body is its scene name. The result leaves out
+        contacts between `GRIPPER` and the task's objects, because the hooks record those
+        as events. It includes contacts between a hand link or a finger pad and those
+        objects.
         """
 
     @abstractmethod
@@ -160,6 +201,10 @@ class Simulator(ABC):
 
 def make_simulator(config: BenchmarkConfig) -> Simulator | None:
     """The simulator for `config.simulator`, or None for a config without one."""
+    from manifold.benchmark.simulators.genesis import (
+        BenchmarkGenesisSimulatorConfig,
+        GenesisSimulator,
+    )
     from manifold.benchmark.simulators.isaacsim import (
         BenchmarkIsaacSimSimulatorConfig,
         IsaacSimSimulator,
@@ -171,11 +216,13 @@ def make_simulator(config: BenchmarkConfig) -> Simulator | None:
     if simulator is None:
         return None
     if isinstance(simulator, BenchmarkMujocoSimulatorConfig):
-        return MujocoSimulator(simulator)
+        return MujocoSimulator(simulator, config)
     if isinstance(simulator, BenchmarkIsaacSimSimulatorConfig):
         return IsaacSimSimulator(simulator, config)
     if isinstance(simulator, BenchmarkSapienSimulatorConfig):
         return SapienSimulator(simulator)
+    if isinstance(simulator, BenchmarkGenesisSimulatorConfig):
+        return GenesisSimulator(simulator, config)
     return assert_never(simulator)
 
 
@@ -183,8 +230,10 @@ __all__ = [
     "ARM",
     "BOX_VERTICES",
     "GRIPPER",
+    "HAND",
     "TABLE",
     "Simulator",
     "bounding_box_part",
     "make_simulator",
+    "touches",
 ]

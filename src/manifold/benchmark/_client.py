@@ -24,7 +24,7 @@ from manifold.adapters.observation import (
     Rotate180Cameras,
     SwapChannelOrder,
 )
-from manifold.benchmark._replay import _ReplayRecorder
+from manifold.benchmark._recorder import _ReplayRecorder
 from manifold.benchmark._service import _HooksLogger
 from manifold.benchmark._worker import WorkerEpisodeRecord
 from manifold.core.pipeline import Pipeline
@@ -139,7 +139,10 @@ class _ClientPolicyConnection:
             FrameType.HELLO,
             HelloPayload(
                 protocol_version=BRIDGE_PROTOCOL_VERSION,
-                benchmark=benchmark.model_dump(mode="json", exclude={"gpu_architectures"}),
+                benchmark=benchmark.model_dump(
+                    mode="json",
+                    exclude={"gpu_architectures": True, "embodiment": {"end_effectors"}},
+                ),
             ).model_dump(),
         )
         reply = self._channel.recv()
