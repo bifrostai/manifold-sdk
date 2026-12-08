@@ -7,7 +7,7 @@ this one does not list; `Benchmark.from_received` drops it before parsing.
 
 from __future__ import annotations
 
-from manifold.lib.compat import StrEnum
+from enum import StrEnum
 
 
 class _Name(StrEnum):

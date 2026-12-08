@@ -9,11 +9,10 @@ the extra cameras, and scalars such as joint torques and contact forces.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, assert_never
 
 import numpy as np
 
-from manifold.lib.compat import assert_never
 from manifold.replay import ReplayMesh, ReplayScenePart
 
 if TYPE_CHECKING:

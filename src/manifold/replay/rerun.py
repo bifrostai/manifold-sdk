@@ -9,12 +9,12 @@ event.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from manifold.core.embodiment.end_effector import EndEffectorType
-from manifold.lib.compat import StrEnum
 from manifold.replay.events import (
     EpisodeEndedEvent,
     EpisodeStartedEvent,

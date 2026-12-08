@@ -5,7 +5,7 @@ from __future__ import annotations
 import socket
 import threading
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -79,7 +79,7 @@ def _open_session(monkeypatch, task_server):
 
 
 def _record(episode_idx):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return WorkerEpisodeRecord(
         episode_idx=episode_idx,
         task_name="task 3",

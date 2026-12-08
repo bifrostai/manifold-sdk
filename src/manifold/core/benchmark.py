@@ -8,7 +8,8 @@ must drive (the embodiment's `action`).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, Literal, assert_never
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -24,7 +25,6 @@ from manifold.core.embodiment import (
 from manifold.core.names import CameraName
 from manifold.core.observation_space import ObservationSpace
 from manifold.core.sensor import Camera
-from manifold.lib.compat import StrEnum, assert_never
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

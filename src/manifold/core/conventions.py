@@ -15,9 +15,8 @@ meters; numerical values are float32 unless a spec says otherwise.
 
 from __future__ import annotations
 
-from typing import Any
-
-from manifold.lib.compat import StrEnum, assert_never
+from enum import StrEnum
+from typing import Any, assert_never
 
 
 class RotationFormat(StrEnum):
