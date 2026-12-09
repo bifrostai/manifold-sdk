@@ -367,6 +367,7 @@ class Client:
 
     def _run_task(self, task: WorkerTask) -> tuple[list[WorkerEpisodeRecord], dict[int, list]]:
         waiting = deque(task.episode_indices)
+        voids_left = len(task.episode_indices)
         running: dict[int, _ClientRunningEpisode] = {}
         records: list[WorkerEpisodeRecord] = []
         artifacts: dict[int, list] = {}
@@ -394,7 +395,7 @@ class Client:
                     out_of_steps = (
                         episode.max_steps is not None and episode.steps >= episode.max_steps
                     )
-                    ended = result.success or result.done or out_of_steps
+                    ended = result.void or result.success or result.done or out_of_steps
                     episode.replay.record(
                         actions[env_id],
                         episode.upright_observation,
@@ -403,7 +404,22 @@ class Client:
                         done=ended,
                     )
                     self._publish_live_view(env_id, episode)
-                    if ended:
+                    if result.void:
+                        episode.replay.end()
+                        if voids_left == 0:
+                            raise RuntimeError(
+                                f"task {task.task_id}: the hooks voided more episodes than the "
+                                f"task has ({len(task.episode_indices)}), so the task fails"
+                            )
+                        voids_left -= 1
+                        print(
+                            f"episode {episode.episode_idx}: void after {episode.steps} steps, "
+                            "running it again",
+                            flush=True,
+                        )
+                        waiting.appendleft(episode.episode_idx)
+                        del running[env_id]
+                    elif ended:
                         episode.replay.end()
                         records.append(self._episode_record(episode, result.success))
                         artifacts[episode.episode_idx] = [
