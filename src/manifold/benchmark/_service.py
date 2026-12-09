@@ -74,12 +74,19 @@ class StepResult:
     a reader is a `NoteEvent`. A replay records a fact when its `is_active` changes, and
     records other events when they arrive. A benchmark that reports nothing passes an
     empty tuple.
+
+    `void` is true when the simulator, not the policy, spoiled the episode, such as when
+    the physics failed. The episode ends without a record, and the Client runs it again
+    from a new reset, whose replay replaces this one. The hooks choose what the new
+    reset loads, such as another of the task's layouts, and they stop voiding the
+    episode when they have nothing else to load.
     """
 
     observation: Observation
     success: bool
     done: bool
     events: tuple[ManifoldEvent, ...]
+    void: bool = False
 
 
 @dataclass(frozen=True)

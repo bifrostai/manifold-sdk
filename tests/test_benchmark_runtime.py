@@ -511,6 +511,37 @@ def test_a_tasks_own_step_limit_ends_its_episode(tmp_path, monkeypatch):
     assert (records[0].success, records[0].steps) == (False, 2)
 
 
+def test_a_void_episode_runs_again_from_a_new_reset_and_keeps_one_record(tmp_path, monkeypatch):
+    config = _config({"type": "single"})
+    session = _Session(_task(tmp_path, (0, 1)))
+    hooks = _single_hooks()
+    on_reset, on_step = hooks.on_reset, hooks.on_step
+    resets: list[int] = []
+
+    def reset(config, env, task_config, episode_idx, logger):
+        resets.append(episode_idx)
+        env.voided = getattr(env, "voided", False)
+        return on_reset(config, env, task_config, episode_idx, logger)
+
+    def step(config, env, task_config, action, logger):
+        result = on_step(config, env, task_config, action, logger)
+        if not env.voided and resets[-1] == 0:
+            env.voided = True
+            return dataclasses.replace(result, success=False, done=False, void=True)
+        return result
+
+    hooks.on_reset, hooks.on_step = reset, step
+
+    policies = _run_client(config, hooks, session, monkeypatch)
+    ((records, artifacts),) = session.completed
+    assert resets == [0, 0, 1]
+    assert [record.episode_idx for record in records] == [0, 1]
+    assert all(record.success for record in records)
+    assert sum(policy.resets for policy in policies) == 3
+    log = read_replay_log(artifacts[0][0])
+    assert len(log.steps) == records[0].steps + 1
+
+
 def test_a_tasks_own_step_limit_is_refused_while_the_config_sets_one(tmp_path, monkeypatch):
     config = _config({"type": "single"}, max_steps=5)
     hooks = _single_hooks()
