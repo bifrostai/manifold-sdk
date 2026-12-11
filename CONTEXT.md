@@ -65,6 +65,12 @@ unchanged, and the task decides what an on signal does. Declared in a
 `SignalActionSpace` group of a whole-body action. See ADR 0010.
 _Avoid_: trigger, flag, command bit
 
+**robot** - an arm, the gripper or hand that ends it, and the mobile base that
+carries it, if any, each a part from `manifold.embodiments.parts`. `compose` makes the embodiment
+of one or more robots and derives its action, proprioception, end effectors and
+name, so a benchmark or a policy builds its robot in its own code. See ADR 0013.
+_Avoid_: assembly, rig
+
 **base pose** - the pose of a mobile robot's base: a position then a rotation, in a
 declared frame. Sent under the `base_pose` state key. See ADR 0010.
 _Avoid_: base position, base rotation, odometry

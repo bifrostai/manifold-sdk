@@ -12,8 +12,8 @@ import pytest
 from manifold.benchmark.config import BenchmarkConfig
 from manifold.benchmark.simulators import Simulator
 from manifold.benchmark.simulators.mujoco import BenchmarkMujocoSimulatorConfig, MujocoSimulator
-from manifold.embodiments import DROID_JOINT_ABSOLUTE
 from manifold.replay import ReplaySceneBodyRole
+from tests._robots import DROID_JOINT_ABSOLUTE
 
 _BOX = 6
 _PLANE = 0

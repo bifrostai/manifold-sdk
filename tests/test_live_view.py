@@ -16,9 +16,9 @@ from manifold.benchmark._live_view import live_view_publisher
 from manifold.core.benchmark import Benchmark
 from manifold.core.sensor import Camera, Modality
 from manifold.core.values import Observation
-from manifold.embodiments import FRANKA_EE_DELTA
 from manifold.sensors import CameraName
 from manifold.wire import FrameChannel
+from tests._robots import FRANKA_EE_DELTA
 
 _SERVER = "127.0.0.1:9001"
 

@@ -4,8 +4,8 @@ The DROID assembly as RoboLab's `robolab/robots/README.md` describes it: a Frank
 Panda arm with a Robotiq 2F-85 gripper, tagged `benchmark-default`, with high PD
 gains and gravity disabled on the arm. That README lists DROID and a stock Franka
 Panda as *separate* robots — the stock entry keeps the factory finger gripper and
-reports "EE frame pose and finger joint positions", which is what `franka_ee_delta`
-models — so this is its own embodiment rather than a reuse of either Franka entry.
+reports "EE frame pose and finger joint positions", which is what the robosuite Franka
+parts model — so these are their own parts rather than a reuse of either Franka's.
 
 The README gives DROID three action configs, and this models the first, which the
 suite's standard registration binds (`registrations/droid/`, jointpos):
@@ -17,16 +17,6 @@ suite's standard registration binds (`registrations/droid/`, jointpos):
 The targets are absolute, not deltas: `JointPositionActionCfg(use_default_offset=False)`
 commands the angle itself, and the config's own docstring reads "Joint-space arm +
 gripper actions; no Cartesian frame" — so no `Frame` applies to the action.
-
-The gripper is BINARY_OPEN_LOW, the README's convention for every binary gripper
-RoboLab ships: "a scalar per gripper, `> 0.5` closes, `<= 0.5` opens".
-
-Proprioception is the 7 arm joint angles and one gripper scalar (clipped to [0, 1],
-with Gaussian observation noise). Note the polarity: the README calls this a gripper
-*open* fraction, but `gripper_pos` is `finger_joint / (pi / 4)` where the open
-command is `finger_joint = 0.0` and the close command is `pi / 4`, and its own
-docstring reads "Returns gripper position as 0 for open and 1 for closed". The code
-governs, so it is declared UNSIGNED_OPEN_LOW.
 
 `ee_pose` carries the rotated control frame (`eef_*`), not the gripper mount flange
 (`ee_*`). RoboLab publishes both, and at the pinned commit they are co-located —
@@ -56,31 +46,13 @@ fail silently, which is why the frame is named from the code rather than assumed
 
 from __future__ import annotations
 
-from manifold.core.conventions import Frame, GripperFormat, RotationFormat
-from manifold.core.embodiment import (
-    EEObservationSpec,
-    Embodiment,
-    EndEffector,
-    EndEffectorType,
-    JointActionSpace,
-    JointObservationSpec,
-    Proprioception,
-)
-from manifold.core.names import EmbodimentName
+from manifold.core.conventions import Frame, RotationFormat
+from manifold.core.embodiment import EEObservationSpec, JointActionSpace, JointObservationSpec
+from manifold.core.embodiment.robot import Arm
 
-DROID_JOINT_ABSOLUTE = Embodiment(
-    name=EmbodimentName.DROID_JOINT_ABSOLUTE,
-    action=JointActionSpace(
-        dof=7,
-        gripper=GripperFormat.BINARY_OPEN_LOW,
-        delta=False,
-    ),
-    proprioception=Proprioception(
-        joint_pos=JointObservationSpec(dof=7, gripper=GripperFormat.UNSIGNED_OPEN_LOW),
-        # No `gripper` here: the finger state is already the eighth value of
-        # `joint_pos`, and RoboLab reports it once rather than nesting it in the EE
-        # value the way robosuite's parallel-jaw Franka does.
-        ee_pose=EEObservationSpec(rotation=RotationFormat.QUATERNION, frame=Frame.WORLD),
-    ),
-    end_effectors=(EndEffector(name="0", end_effector_type=EndEffectorType.GRIPPER),),
+DROID_ARM = Arm(
+    name="droid_arm",
+    action=JointActionSpace(dof=7, delta=False),
+    pose=EEObservationSpec(rotation=RotationFormat.QUATERNION, frame=Frame.WORLD),
+    joints=JointObservationSpec(dof=7),
 )

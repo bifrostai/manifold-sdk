@@ -6,8 +6,8 @@ import pytest
 import manifold.recipes.function as function
 from manifold.core.policy import PolicySignature
 from manifold.core.values import Action, Observation
-from manifold.embodiments.franka_ee_delta import FRANKA_EE_DELTA
 from manifold.recipes.function import FunctionEndpoint, StatefulEndpoint, check_chunk
+from tests._robots import FRANKA_EE_DELTA
 
 # A FRANKA_EE_DELTA action holds 7 values.
 _WIDTH = 7

@@ -29,7 +29,6 @@ from manifold.core.embodiment.proprioception import (
     GripperObservationSpec,
     JointObservationSpec,
 )
-from manifold.core.names import EmbodimentName
 
 _Q = RotationFormat.QUATERNION
 
@@ -185,17 +184,16 @@ def test_no_pre_existing_embodiment_changes_width() -> None:
     # The whole point of defaulting to 1: this change must be invisible to everything
     # already declared. Asserted per entry rather than over the whole catalogue, so
     # adding an embodiment later does not fail a test about not changing old ones.
-    from manifold.embodiments import ALL
+    from tests import _robots
 
-    widths = {embodiment.name: embodiment.action.expected_length() for embodiment in ALL}
-    for name, expected in {
-        EmbodimentName.DROID_JOINT_ABSOLUTE: 8,
-        EmbodimentName.FRANKA_EE_DELTA: 7,
-        EmbodimentName.FRANKA_JOINT_ABSOLUTE: 8,
-        EmbodimentName.PANDA_OMRON_WHOLE_BODY: 12,
-        EmbodimentName.WIDOWX_EE_DELTA: 7,
-    }.items():
-        assert widths[name] == expected, name
+    for robot, expected in [
+        (_robots.DROID_JOINT_ABSOLUTE, 8),
+        (_robots.FRANKA_EE_DELTA, 7),
+        (_robots.FRANKA_JOINT_ABSOLUTE, 8),
+        (_robots.PANDA_OMRON_WHOLE_BODY, 12),
+        (_robots.WIDOWX_EE_DELTA, 7),
+    ]:
+        assert robot.action.expected_length() == expected, robot.name
 
 
 # ------------------------------------------------------------ drafting a spec
