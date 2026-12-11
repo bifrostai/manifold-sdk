@@ -21,6 +21,8 @@ from manifold.core.embodiment import (
 from manifold.core.embodiment.robot import Arm, Gripper, Robot, compose
 from manifold.embodiments.parts import (
     ALLEGRO_HAND,
+    ARX_X5_ARM,
+    ARX_X5_GRIPPER,
     GENESIS_FRANKA_ARM,
     GENESIS_FRANKA_GRIPPER,
     LEAP_HAND,
@@ -184,6 +186,19 @@ def test_two_alike_joint_arms_make_one_group_that_counts_every_joint():
 
     assert embodiment.action == JointActionSpace(
         dof=12, gripper=GripperFormat.UNSIGNED, arm_count=2
+    )
+    assert embodiment.proprioception == Proprioception(
+        joint_pos=JointObservationSpec(dof=12, gripper=GripperFormat.UNSIGNED, arm_count=2)
+    )
+
+
+def test_two_arx_x5_arms_drive_and_report_fourteen_absolute_joint_values():
+    arx_x5 = Robot(arm=ARX_X5_ARM, end_effector=ARX_X5_GRIPPER)
+
+    embodiment = compose(arx_x5, arx_x5)
+
+    assert embodiment.action == JointActionSpace(
+        dof=12, gripper=GripperFormat.UNSIGNED, arm_count=2, delta=False
     )
     assert embodiment.proprioception == Proprioception(
         joint_pos=JointObservationSpec(dof=12, gripper=GripperFormat.UNSIGNED, arm_count=2)
