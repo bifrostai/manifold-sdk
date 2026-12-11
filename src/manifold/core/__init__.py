@@ -33,6 +33,8 @@ from manifold.core.embodiment import (
     JointObservationSpec,
     ModeCut,
     Proprioception,
+    SignalActionSpace,
+    TaskSignal,
     UnifiedActionSpace,
 )
 from manifold.core.names import (
@@ -126,9 +128,11 @@ __all__ = [
     "Report",
     "RotationFormat",
     "Sensor",
+    "SignalActionSpace",
     "Slice",
     "SourceKind",
     "Split",
+    "TaskSignal",
     "UnifiedActionSpace",
     "Unpack",
     "VerifyCheck",

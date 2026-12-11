@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from enum import StrEnum
 from typing import Annotated, Any, Literal, assert_never
 
-from pydantic import Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from manifold.core.conventions import Frame, GripperFormat, RotationFormat, ee_step_layout
 from manifold.core.embodiment.spec import ValueSpec
@@ -188,6 +188,47 @@ class BodyActionSpace(ValueSpec):
         return self.dof
 
 
+class TaskSignal(BaseModel):
+    """One value that a policy sends to the task, by its name and its threshold.
+
+    The task and the policy agree on the name, such as `strike_ready`. The signal is
+    on while its value is above `threshold`. The task decides what an on signal does,
+    and whether it keeps the effect on later steps, as TennisRally keeps its strike
+    armed for the rest of the episode.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str = Field(min_length=1)
+    threshold: float
+
+
+class SignalActionSpace(ValueSpec):
+    """Values that a policy sends to the task rather than to the robot, one per signal.
+
+    The benchmark passes each value to the task on every step, unchanged. Each value
+    sits in the order of `signals`, and no two signals share a name.
+    """
+
+    kind: Literal["signal"] = "signal"
+    signals: tuple[TaskSignal, ...] = Field(min_length=1)
+
+    _reject_chunk_size = model_validator(mode="before")(_reject_chunk_size)
+
+    @model_validator(mode="after")
+    def _check_names_differ(self) -> SignalActionSpace:
+        """Refuse two signals with one name."""
+        names = [signal.name for signal in self.signals]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            raise ValueError(f"the signals {repeated} appear more than once")
+        return self
+
+    def expected_length(self) -> int:
+        """Floats in one action: one per signal."""
+        return len(self.signals)
+
+
 class ModeCut(StrEnum):
     """Where a mode slot's value cuts between its low and high side.
 
@@ -204,9 +245,9 @@ class ModeCut(StrEnum):
     BINARY_0_5 = "binary_0.5"  # The value is high when it is >= 0.5.
 
 
-# One group of a whole-body action: an arm, a torso or a mobile base.
+# One group of a whole-body action: an arm, a torso, a mobile base or the task's signals.
 ActionGroup = Annotated[
-    EEActionSpace | JointActionSpace | BodyActionSpace,
+    EEActionSpace | JointActionSpace | BodyActionSpace | SignalActionSpace,
     Field(discriminator="kind"),
 ]
 
@@ -216,7 +257,8 @@ class CompositeActionSpace(ValueSpec):
 
     Arms reuse `EEActionSpace` and `JointActionSpace`, each with its own gripper and
     `arm_count`. `BodyActionSpace` covers the rest of a mobile robot: its torso and
-    its base. The groups appear in the order that the robot reads them in.
+    its base. `SignalActionSpace` holds values for the task, not the robot. The groups
+    appear in the order that the robot and the task read them in.
     """
 
     kind: Literal["composite"] = "composite"
@@ -297,5 +339,7 @@ __all__ = [
     "EEActionSpace",
     "JointActionSpace",
     "ModeCut",
+    "SignalActionSpace",
+    "TaskSignal",
     "UnifiedActionSpace",
 ]
