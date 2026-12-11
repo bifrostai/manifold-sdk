@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from manifold.core.benchmark import ActionRange
 from manifold.core.embodiment import ActionSpace, Proprioception
 from manifold.core.observation_space import ObservationSpace
 from manifold.core.sensor import Camera
@@ -39,6 +40,13 @@ class PolicySignature(BaseModel):
     execution_steps=5`. The server then calls the model once every 5 steps and
     returns a stored action at the steps in between. Both fields default to 1.
 
+    `action_range` is the range of the action that the policy sends, with one entry
+    for each value of `action_space`. Its `scale` is how far one unit of each value
+    moves the robot, as in `Benchmark.action_range`. When the benchmark also states a
+    range with the same number of values, pairing refuses a different scale. Pairing
+    does not compare `low` or `high`. It is None when the policy states no range
+    (ADR 0013).
+
     This models only the *encoding* the policy consumes and emits — shape and
     conventions. **Normalization** (the per-field statistics the policy was
     trained with) is not modeled here: it is policy-internal, so the
@@ -56,6 +64,18 @@ class PolicySignature(BaseModel):
     instruction: bool = True
     chunk_size: int = 1
     execution_steps: int = 1
+    action_range: ActionRange | None = None
+
+    @model_validator(mode="after")
+    def _check_action_range_length(self) -> PolicySignature:
+        """Require the action range to have one entry for each value of the action."""
+        expected = self.action_space.expected_length()
+        if self.action_range is not None and len(self.action_range.low) != expected:
+            raise ValueError(
+                f"action_range has {len(self.action_range.low)} values and the action "
+                f"space has {expected}"
+            )
+        return self
 
     @model_validator(mode="after")
     def _check_chunk_fields(self) -> PolicySignature:

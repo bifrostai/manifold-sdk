@@ -15,7 +15,7 @@ import socket
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from manifold.adapters.observation import (
@@ -307,7 +307,7 @@ class Client:
                     lambda i: self._policies[i].infer(running[i].observation), env_ids
                 )
                 actions = dict(zip(env_ids, infer, strict=True))
-                answered = datetime.now(timezone.utc)
+                answered = datetime.now(UTC)
                 loggers = {env_id: running[env_id].logger for env_id in env_ids}
                 for env_id, result in self._service.step(actions, loggers).items():
                     episode = running[env_id]
@@ -362,7 +362,7 @@ class Client:
         if not waiting or not free or (self._service.reset_together and running):
             return
         episodes = {env_id: waiting.popleft() for env_id in free[: len(waiting)]}
-        began = datetime.now(timezone.utc)
+        began = datetime.now(UTC)
         loggers = {
             env_id: _ClientEpisodeLogger(env_id, episode_idx)
             for env_id, episode_idx in episodes.items()
@@ -452,7 +452,7 @@ class Client:
             steps=episode.steps,
             initialization_sec=episode.initialization_sec or 0.0,
             started_at=episode.started_at,
-            ended_at=datetime.now(timezone.utc),
+            ended_at=datetime.now(UTC),
             task_id=episode.task_id,
             attributes=episode.attributes,
         )

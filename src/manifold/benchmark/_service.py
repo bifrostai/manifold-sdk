@@ -19,7 +19,7 @@ import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, assert_never, cast
 
 from packaging.specifiers import SpecifierSet
 
@@ -29,7 +29,6 @@ from manifold.benchmark.config import (
 )
 from manifold.benchmark.hooks import BatchedServiceHooks, SingleServiceHooks
 from manifold.benchmark.simulators import make_simulator
-from manifold.lib.compat import assert_never
 
 if TYPE_CHECKING:
     from collections.abc import Hashable, Mapping, MutableMapping
@@ -47,15 +46,7 @@ _logger = logging.getLogger(__name__)
 _hooks_logger = logging.getLogger("manifold.benchmark.hooks")
 
 
-# `logging.LoggerAdapter` is generic only from Python 3.11, so the subscript is for type
-# checkers alone.
-if TYPE_CHECKING:
-    _LoggerAdapter = logging.LoggerAdapter[logging.Logger]
-else:
-    _LoggerAdapter = logging.LoggerAdapter
-
-
-class _HooksLogger(_LoggerAdapter):
+class _HooksLogger(logging.LoggerAdapter[logging.Logger]):
     """A logger for the hooks. It writes `prefix` before each message."""
 
     def __init__(self, prefix: str) -> None:

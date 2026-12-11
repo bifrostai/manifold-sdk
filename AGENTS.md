@@ -75,15 +75,15 @@ Google convention (`pydocstyle`), kept terse.
 
 ## Enums
 
-Always `StrEnum` (via `manifold.lib.compat.StrEnum` for the 3.10 floor). Public,
-and re-exported through the package `__init__` alongside their siblings.
+Always `enum.StrEnum`. Public, and re-exported through the package `__init__`
+alongside their siblings.
 
 ## Exhaustiveness
 
 Closed-set dispatch (every `StrEnum` member, every discriminated-union variant)
-ends in `else: assert_never(x)` (`manifold.lib.compat.assert_never`) so `ty`
-proves exhaustiveness at check time — never a runtime `raise ValueError("unknown
-…")` tail. Use `if`/`elif` chains — `isinstance` for union variants, `is` for
+ends in `else: assert_never(x)` (`typing.assert_never`) so `ty` proves
+exhaustiveness at check time — never a runtime `raise ValueError("unknown …")`
+tail. Use `if`/`elif` chains — `isinstance` for union variants, `is` for
 enum members — not `match`: `ty`'s negative narrowing of `match` class patterns
 is unimplemented (`@Todo`), which `assert_never` silently accepts, making a
 `match`-based check inert (it won't fire even with a variant missing). Verify a

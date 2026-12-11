@@ -44,13 +44,13 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PIL import Image
 from pydantic import TypeAdapter
 
-from manifold.lib.compat import StrEnum
 from manifold.replay.events import FailureEvent, FailureType, ManifoldEvent
 from manifold.wire.bridge import MAX_FRAME_BYTES, pack_stream_frame, read_stream_frame
 from manifold.wire.codec import (

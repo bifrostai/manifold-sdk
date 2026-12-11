@@ -15,13 +15,13 @@ alias without changing the types that reference it.
 from __future__ import annotations
 
 import math
+from enum import StrEnum
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from manifold.core.conventions import CameraAxes, Frame
 from manifold.core.names import CameraName
-from manifold.lib.compat import StrEnum
 
 
 class Mount(StrEnum):

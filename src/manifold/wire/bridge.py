@@ -63,6 +63,7 @@ import io
 import math
 import socket
 import struct
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -70,7 +71,6 @@ from PIL import Image
 from pydantic import BaseModel
 
 from manifold.core.values import Action, Observation
-from manifold.lib.compat import StrEnum
 from manifold.wire.codec import (
     DEFAULT_FRAME_LANE,
     ImageFormat,

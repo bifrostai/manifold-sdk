@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from enum import StrEnum
 
-from manifold.lib.compat import StrEnum
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class EndEffectorType(StrEnum):

@@ -18,7 +18,7 @@ dtype are still exercised on every channel.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, assert_never
 
 import numpy as np
 
@@ -58,7 +58,6 @@ from manifold.core.pipeline import Pipeline
 from manifold.core.policy import PolicySignature
 from manifold.core.state import PipelineState
 from manifold.core.values import Action, Observation
-from manifold.lib.compat import assert_never
 from manifold.lib.gripper import from_openness, openness
 
 if TYPE_CHECKING:

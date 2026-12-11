@@ -19,11 +19,10 @@ real model is the backstop.
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from manifold.lib.compat import StrEnum
 
 
 class SourceKind(StrEnum):

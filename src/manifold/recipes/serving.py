@@ -31,7 +31,7 @@ import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib.metadata import distribution
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -95,7 +95,7 @@ def _run_episode_in_process(
     """
     state.reset_lane(DEFAULT_LANE)
     session.reset()
-    started_at = datetime.now(timezone.utc)
+    started_at = datetime.now(UTC)
     reset_result = reset()
     instruction, task_id = reset_result.instruction, reset_result.task_id
     observation = replace(reset_result.observation, instruction=instruction)
@@ -107,7 +107,7 @@ def _run_episode_in_process(
     for _ in range(limit):
         action = _infer_step(session, observation, pipeline, observation_source, signature, state)
         if steps == 0:
-            initialization_sec = (datetime.now(timezone.utc) - started_at).total_seconds()
+            initialization_sec = (datetime.now(UTC) - started_at).total_seconds()
         result = step(action)
         steps += 1
         observation = replace(result.observation, instruction=instruction)
@@ -121,7 +121,7 @@ def _run_episode_in_process(
         steps=steps,
         initialization_sec=initialization_sec,
         started_at=started_at,
-        ended_at=datetime.now(timezone.utc),
+        ended_at=datetime.now(UTC),
         task_id=task_id,
         attributes=reset_result.attributes,
     )
@@ -364,6 +364,8 @@ def _gate(
     report = check_compatibility(signature, benchmark, pipeline)
     verified = verify(signature, benchmark, pipeline)
     emit(f"check_compatibility: {report.status.value}")
+    for warning in report.warnings:
+        emit(f"  warning: {warning}")
     if report.lossless is not None:
         n_obs, n_act = len(pipeline.observation), len(pipeline.action)
         emit(
