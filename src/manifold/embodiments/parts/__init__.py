@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from manifold.embodiments.parts.arms import (
     AGILEX_ARM,
+    ARX_X5_ARM,
     DROID_ARM,
     FRANKA_JOINT_ARM,
     GENESIS_FRANKA_ARM,
@@ -20,6 +21,7 @@ from manifold.embodiments.parts.bases import MOBILE_BASE
 from manifold.embodiments.parts.end_effectors import (
     AGILEX_GRIPPER,
     ALLEGRO_HAND,
+    ARX_X5_GRIPPER,
     FRANKA_JOINT_GRIPPER,
     GENESIS_FRANKA_GRIPPER,
     LEAP_HAND,
@@ -32,6 +34,8 @@ __all__ = [
     "AGILEX_ARM",
     "AGILEX_GRIPPER",
     "ALLEGRO_HAND",
+    "ARX_X5_ARM",
+    "ARX_X5_GRIPPER",
     "DROID_ARM",
     "FRANKA_JOINT_ARM",
     "FRANKA_JOINT_GRIPPER",
