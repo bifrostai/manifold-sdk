@@ -171,7 +171,7 @@ def _gripper_pads(
     pairs = [(pads[index], pads[index + 1]) for index in range(0, len(pads), 2)]
     if len(pairs) == 1:
         return {gripper.name: pairs[0] for gripper in grippers}
-    if not pairs:
+    if len(pairs) == 0:
         return {}
     return {gripper.name: pair for gripper, pair in zip(grippers, pairs, strict=True)}
 
