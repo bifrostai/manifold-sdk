@@ -12,6 +12,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, assert_never
 
 import numpy as np
+from pydantic import BaseModel, ConfigDict
 
 from manifold.replay import ReplayMesh, ReplayScenePart
 
@@ -36,6 +37,15 @@ TABLE = "table"
 ARM = "arm"
 GRIPPER = "gripper"
 HAND = "hand"
+
+
+class BenchmarkHandTouchLinkConfig(BaseModel):
+    """A touch link of a dexterous hand, with the hand it belongs to and whether it is the thumb."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    hand: str
+    thumb: bool
 
 
 def bounding_box_part(parts: list[ReplayScenePart]) -> ReplayScenePart:
@@ -231,6 +241,7 @@ __all__ = [
     "GRIPPER",
     "HAND",
     "TABLE",
+    "BenchmarkHandTouchLinkConfig",
     "Simulator",
     "bounding_box_part",
     "make_simulator",
