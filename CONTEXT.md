@@ -72,5 +72,6 @@ name, so a benchmark or a policy builds its robot in its own code. See ADR 0013.
 _Avoid_: assembly, rig
 
 **base pose** - the pose of a mobile robot's base: a position then a rotation, in a
-declared frame. Sent under the `base_pose` state key. See ADR 0010.
+declared frame. A robot of several mobile bases reports one pose for each, in the order
+of the action's base groups. Sent under the `base_pose` state key. See ADR 0010.
 _Avoid_: base position, base rotation, odometry

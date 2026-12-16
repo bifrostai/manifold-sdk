@@ -111,16 +111,15 @@ def compose(*robots: Robot, signals: tuple[TaskSignal, ...] = ()) -> Embodiment:
 
     The action is each robot's values in turn, then `signals` for the task. Two or more
     alike arms with grippers and nothing else make one arm group of several arms. The
-    proprioception reports each arm's pose and joints, then each hand's joints. It
-    reports the base's pose only for a single robot, because a spec holds one base
-    pose. The end effectors are named by position, from "0". The name joins the robots'
+    proprioception reports each arm's pose and joints, then each hand's joints, and
+    each base's pose. The end effectors are named by position, from "0". The name joins the robots'
     names with `_and_`, or prefixes one name with the count when the robots are alike,
     and then adds the signals' names. A robot's name joins its parts' names, so robots
     of different parts have different names.
 
     Raises:
         ValueError: If no robot is given, if the robots report from different arms,
-            grippers or hands, if a gripper reports its state where its arm reports
+            grippers, hands or bases, if a gripper reports its state where its arm reports
             nothing, if a held arm ends in a gripper, or if an arm that reports its
             joints ends in a hand.
     """
@@ -128,7 +127,7 @@ def compose(*robots: Robot, signals: tuple[TaskSignal, ...] = ()) -> Embodiment:
         raise ValueError("compose needs at least one robot")
     first = robots[0]
     if any(_reports(robot) != _reports(first) for robot in robots):
-        raise ValueError("the robots report from different arms, grippers or hands")
+        raise ValueError("the robots report from different arms, grippers, hands or bases")
     if isinstance(first.end_effector, Gripper) and not _can_report(first.arm, first.end_effector):
         raise ValueError(
             f"{first.end_effector.name} reports its state where {first.arm.name} reports nothing"
@@ -151,8 +150,8 @@ def compose(*robots: Robot, signals: tuple[TaskSignal, ...] = ()) -> Embodiment:
 
 def _reports(
     robot: Robot,
-) -> tuple[EEObservationSpec | None, JointObservationSpec | None, Gripper | Hand]:
-    return robot.arm.pose, robot.arm.joints, robot.end_effector
+) -> tuple[EEObservationSpec | None, JointObservationSpec | None, Gripper | Hand, Base | None]:
+    return robot.arm.pose, robot.arm.joints, robot.end_effector, robot.base
 
 
 def _can_report(arm: Arm, gripper: Gripper) -> bool:
@@ -216,7 +215,11 @@ def _proprioception(robots: tuple[Robot, ...]) -> Proprioception:
             else None
         ),
         joint_pos=_joints(robots, gripper_value),
-        base_pose=first.base.pose if count == 1 and first.base is not None else None,
+        base_pose=(
+            first.base.pose.model_copy(update={"arm_count": count})
+            if first.base is not None
+            else None
+        ),
     )
 
 

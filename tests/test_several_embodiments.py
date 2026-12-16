@@ -37,13 +37,14 @@ from manifold.recipes import (
     read_pairings,
     serve,
 )
-from manifold.replay import EpisodeStartedEvent, read_replay_log
+from manifold.replay import EpisodeStartedEvent, GraspedEvent, GripperTouchingEvent, read_replay_log
 from manifold.sensors import agentview, wrist
 from manifold.wire import FrameChannel, FrameType
 from tests._robots import FRANKA_EE_DELTA, FRANKA_JOINT_ABSOLUTE
 from tests.test_benchmark_runtime import (
     _LOGGER,
     _observation,
+    _PadSimulator,
     _Policy,
     _raw_config,
     _run_client,
@@ -186,6 +187,7 @@ def test_the_config_of_an_embodiment_takes_its_replay_and_simulator_values():
         "gripper_joints": ("finger_joint1", "finger_joint2"),
         "robot": "agents.1.robot",
         "touch_links": {"hand": "gripper", "link7": "arm"},
+        "other_robots": (),
     }
     assert ee.embodiments is None
     assert arm.simulator == config.simulator
@@ -922,3 +924,172 @@ def test_a_benchmark_that_reads_only_the_signature_pairs_with_a_two_arm_pairing(
     connection.close()
 
     assert read == {"agentview", "wrist", "right_wrist"}
+
+
+# Each gripper of a robot with two arms grasps with its own finger pads.
+
+
+def _two_arm_config(pads: list[dict[str, Any]], simulator: dict[str, Any]) -> dict[str, Any]:
+    """A raw config of two Pandas, with `pads` and the Genesis `simulator`."""
+    raw = _raw_config({"type": "single"})
+    raw["spec"] = raw["spec"] | {"embodiment": TWO_FRANKAS.model_dump(mode="json")}
+    raw["simulator"] = simulator
+    raw["replay"]["finger_pads"] = pads
+    return raw
+
+
+_SECOND_ROBOT = {
+    "robot": "agents.1.robot",
+    "arm_joints": ["joint1"],
+    "gripper_joints": ["finger_joint1", "finger_joint2"],
+    "touch_links": {"hand_1": "gripper"},
+}
+_SECOND_PADS = [
+    {"body": "left_finger_1", "offset": [0.0, 0.0, 0.05]},
+    {"body": "right_finger_1", "offset": [0.0, 0.0, 0.05]},
+]
+
+
+_SEVERAL_ROBOTS = _GENESIS | {"other_robots": [_SECOND_ROBOT]}
+_TWO_PAIRS = [*_PADS, *_SECOND_PADS]
+
+
+@pytest.mark.parametrize(
+    ("scene", "pads", "refusal"),
+    [
+        (_GENESIS, [], None),
+        (_GENESIS, _PADS, None),
+        (_GENESIS, _TWO_PAIRS, None),
+        (_GENESIS, [*_TWO_PAIRS, *_PADS], "lists 3 pairs for the 2 grippers"),
+        (_SEVERAL_ROBOTS, [], "needs a pair for each gripper"),
+        (_SEVERAL_ROBOTS, _PADS, "needs a pair for each gripper"),
+        (_SEVERAL_ROBOTS, _TWO_PAIRS, None),
+    ],
+    ids=[
+        "one robot, no pads",
+        "one robot, one pair",
+        "one robot, a pair for each gripper",
+        "one robot, three pairs",
+        "two robots, no pads",
+        "two robots, one pair",
+        "two robots, a pair for each gripper",
+    ],
+)
+def test_the_config_takes_the_pairs_of_pads_that_suit_its_scene(scene, pads, refusal):
+    raw = _two_arm_config(pads, scene)
+
+    if refusal is None:
+        assert len(BenchmarkConfig.model_validate(raw).replay.finger_pads) == len(pads)
+    else:
+        with pytest.raises(ValidationError, match=refusal):
+            BenchmarkConfig.model_validate(raw)
+
+
+def test_the_config_refuses_an_embodiments_pads_that_do_not_suit_its_scene():
+    raw = _several_config()
+    two_arms = _arm_entry() | {"embodiment": _two_arm_embodiment(), "action_range": None}
+    raw["spec"] = _spec([_arm_entry(), two_arms])
+    raw["embodiments"] = {
+        TWO_FRANKAS.name: {
+            "replay": {"finger_pads": _PADS},
+            "simulator": {"other_robots": [_SECOND_ROBOT]},
+        }
+    }
+
+    with pytest.raises(ValidationError, match="needs a pair for each gripper"):
+        BenchmarkConfig.model_validate(raw)
+
+
+def _two_arm_embodiment() -> dict[str, Any]:
+    return TWO_FRANKAS.model_dump(mode="json")
+
+
+def test_the_config_refuses_an_odd_number_of_finger_pads():
+    raw = _raw_config({"type": "single"})
+    raw["replay"]["finger_pads"] = _PADS[:1]
+
+    with pytest.raises(ValidationError, match="two pads for each gripper, and lists 1"):
+        BenchmarkConfig.model_validate(raw)
+
+
+class _TwoArmPadSimulator(_PadSimulator):
+    """A simulator whose two grippers each report their own pair of pads."""
+
+    def replay_finger_pads(self):
+        return ("left_pad", "right_pad", "left_pad_1", "right_pad_1")
+
+
+class _ShutTwoArms(_Policy):
+    """Tells both grippers to close at every step."""
+
+    def infer(self, observation):
+        return Action(values=np.full(14, -1.0, dtype=np.float32))
+
+
+def test_each_gripper_grasps_only_what_both_of_its_own_pads_touch(tmp_path, monkeypatch):
+    def on_reset(config, env, task_config, episode_idx, logger):
+        return ResetResult(
+            _observation(0),
+            instruction="lift the toy",
+            task_id=task_config["task_id"],
+            attributes={},
+            events=(),
+            max_steps=None,
+        )
+
+    def on_step(config, env, task_config, action, logger):
+        env.steps = getattr(env, "steps", 0) + 1
+        touching = tuple(
+            GripperTouchingEvent(gripper=gripper, object="toy", is_active=True)
+            for gripper in ("0", "1")
+        )
+        done = env.steps == 3
+        return StepResult(_observation(0), success=done, done=done, events=touching)
+
+    hooks = types.SimpleNamespace(
+        on_load=lambda config, task_config, logger: types.SimpleNamespace(),
+        on_reset=on_reset,
+        on_step=on_step,
+    )
+    raw = _raw_config({"type": "single"})
+    raw["spec"] = raw["spec"] | {"embodiment": TWO_FRANKAS.model_dump(mode="json")}
+    simulator = _TwoArmPadSimulator()
+    # Only the second gripper's pads pinch the toy.
+    simulator.pad_contacts = [frozenset({("left_pad_1", "toy"), ("right_pad_1", "toy")})] * 3
+    session = _Session(_task(tmp_path, (0,)))
+
+    _run_client(
+        BenchmarkConfig.model_validate(raw),
+        hooks,
+        session,
+        monkeypatch,
+        _ShutTwoArms,
+        simulator=simulator,
+    )
+
+    ((_, artifacts),) = session.completed
+    grasps = [
+        (event.gripper, event.is_active)
+        for step in read_replay_log(artifacts[0][0]).steps
+        for event in step.events
+        if isinstance(event, GraspedEvent)
+    ]
+    assert grasps == [("1", True)]
+
+
+def test_the_config_refuses_a_second_robots_hand_that_the_spec_does_not_declare():
+    raw = _several_config()
+    raw["simulator"] = {
+        **_GENESIS,
+        "other_robots": [
+            {
+                "robot": "agent.agents.1.robot",
+                "arm_joints": ["joint1"],
+                "gripper_joints": [],
+                "touch_links": {"palm": {"hand": "1", "thumb": False}},
+            }
+        ],
+    }
+
+    with pytest.raises(ValidationError, match=r"names the hands \['1'\]"):
+        BenchmarkConfig.model_validate(raw)

@@ -27,6 +27,8 @@ from manifold.benchmark.simulators import HAND, bounding_box_part
 from manifold.core.conventions import RotationFormat, ee_step_layout
 from manifold.core.embodiment import EndEffectorType
 from manifold.core.embodiment.action_space import (
+    BodyActionSpace,
+    BodyPart,
     CompositeActionSpace,
     EEActionSpace,
     JointActionSpace,
@@ -63,7 +65,7 @@ from manifold.replay import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from manifold.benchmark.config import BenchmarkConfig
@@ -158,20 +160,98 @@ def _grippers(action: Any) -> tuple[_Gripper, ...]:
     return tuple(grippers)
 
 
-def _arm_action(action: Any) -> tuple[EEActionSpace | JointActionSpace, slice] | None:
-    """Return the arm part of `action` and where its values sit in an action, or None.
+def _gripper_pads(
+    pads: Sequence[str], grippers: tuple[_Gripper, ...]
+) -> dict[str, tuple[str, str]]:
+    """The two finger pads of each gripper, by the gripper's name.
 
-    An end effector or joint action space is all arm. A whole-body action's arm is its first
-    end effector or joint group, such as a mobile robot's arm before its base and torso. For
-    any other action, such as a unified action, the replay plots no command.
+    `pads` lists one pair that serves every gripper, or two pads for each gripper in the
+    grippers' order, as the config's validation requires.
+    """
+    pairs = [(pads[index], pads[index + 1]) for index in range(0, len(pads), 2)]
+    if len(pairs) == 1:
+        return {gripper.name: pairs[0] for gripper in grippers}
+    if len(pairs) == 0:
+        return {}
+    return {gripper.name: pair for gripper, pair in zip(grippers, pairs, strict=True)}
+
+
+def _arm_actions(action: Any) -> tuple[tuple[EEActionSpace | JointActionSpace, slice], ...]:
+    """Each arm's part of `action` as one arm's space, and where its values sit, in order.
+
+    An end effector or joint action space holds `arm_count` arms. A whole-body action holds
+    the arms of each of its end effector and joint groups, in the groups' order. Any other
+    action, such as a unified action, has no arm that the replay plots.
     """
     if isinstance(action, (EEActionSpace, JointActionSpace)):
-        return action, slice(0, action.expected_length())
-    if isinstance(action, CompositeActionSpace):
-        for group, (_, start, stop) in zip(action.groups, action.group_slices(), strict=True):
-            if isinstance(group, (EEActionSpace, JointActionSpace)):
-                return group, slice(start, stop)
-    return None
+        groups = [(action, 0)]
+    elif isinstance(action, CompositeActionSpace):
+        groups = [
+            (group, start)
+            for group, (_, start, _) in zip(action.groups, action.group_slices(), strict=True)
+            if isinstance(group, (EEActionSpace, JointActionSpace))
+        ]
+    else:
+        groups = []
+    arms: list[tuple[EEActionSpace | JointActionSpace, slice]] = []
+    for space, start in groups:
+        width = space.per_arm_length()
+        one = (
+            space.model_copy(update={"arm_count": 1, "dof": space.dof // space.arm_count})
+            if isinstance(space, JointActionSpace)
+            else space.model_copy(update={"arm_count": 1})
+        )
+        for arm in range(space.arm_count):
+            arms.append((one, slice(start + arm * width, start + (arm + 1) * width)))
+    return tuple(arms)
+
+
+def _body_actions(action: Any) -> tuple[tuple[BodyActionSpace, slice], ...]:
+    """Each mobile base or torso group of a whole-body action, and where its values sit."""
+    if not isinstance(action, CompositeActionSpace):
+        return ()
+    return tuple(
+        (group, slice(start, stop))
+        for group, (_, start, stop) in zip(action.groups, action.group_slices(), strict=True)
+        if isinstance(group, BodyActionSpace)
+    )
+
+
+# The names of a mobile base's three values: forward, sideways, and the turn.
+_BASE_AXES = ("x", "y", "yaw")
+
+
+def _suffix(position: int) -> str:
+    """The chart suffix of an arm or a base by its position: none for the first, then `_1`."""
+    return f"_{position}" if position else ""
+
+
+def _arm_command_scalars(
+    space: EEActionSpace | JointActionSpace, values: np.ndarray, suffix: str
+) -> list[RerunScalar]:
+    """One arm's command: its end effector position and rotation, or its joint targets."""
+    if isinstance(space, EEActionSpace):
+        position, rotation, _ = ee_step_layout(space.rotation, space.gripper)
+        names = (
+            [f"ee_rot_{axis}{suffix}" for axis in "xyz"]
+            if rotation == 3
+            else [f"ee_rot{suffix}/{index}" for index in range(rotation)]
+        )
+        return [
+            RerunScalar(
+                f"ee_pos_{axis}{suffix}", RerunTab.ACTION, float(values[index]), RERUN_ARM_ROW
+            )
+            for index, axis in enumerate("xyz")
+        ] + [
+            RerunScalar(name, RerunTab.ACTION, float(values[position + index]), RERUN_ROTATION_ROW)
+            for index, name in enumerate(names)
+        ]
+    return [
+        RerunScalar(
+            f"joint_cmd{suffix}/{index}", RerunTab.ACTION, float(values[index]), RERUN_ARM_ROW
+        )
+        for index in range(space.dof)
+    ]
 
 
 # The mobile base navigates while it travels faster than this, in metres per second, or
@@ -235,9 +315,10 @@ class _ReplayRecorder:
             end_effector.name: end_effector.end_effector_type
             for end_effector in config.spec.embodiment.end_effectors or ()
         }
-        arm = _arm_action(self._action)
-        self._arm = arm[0] if arm is not None else None
-        self._arm_slice = arm[1] if arm is not None else slice(0)
+        self._arms = _arm_actions(self._action)
+        self._arm = self._arms[0][0] if self._arms else None
+        self._arm_slice = self._arms[0][1] if self._arms else slice(0)
+        self._bodies = _body_actions(self._action)
         self._grippers = _grippers(self._action)
         self._log: ReplayLogWriter | None = None
         self._step = 0
@@ -251,13 +332,13 @@ class _ReplayRecorder:
         self._grasped: dict[tuple[str, str], bool] = {}
         # Whether each gripper was last commanded shut, by gripper name.
         self._commanded_shut: dict[str, bool] = {}
-        # The base's last position and heading, and whether it is navigating.
-        self._base: tuple[np.ndarray, float] | None = None
-        self._navigating = False
+        # Each base's last position and heading, and whether it is navigating.
+        self._bases: list[tuple[np.ndarray, float]] = []
+        self._navigating: list[bool] = []
         self._succeeded = False
         self._previous: tuple[np.ndarray, np.ndarray] | None = None
         self._touching: frozenset[tuple[str, str, str]] = frozenset()
-        touch_links = getattr(config.simulator, "touch_links", None) or {}
+        touch_links = getattr(config.simulator, "scene_touch_links", None) or {}
         # The hand and the thumb flag of each hand link. When the config has hand links,
         # the recorder records each hand's touches and grasps of the task's objects as that
         # hand's, named by the hand, and the hooks record none of the grippers' touches or
@@ -268,11 +349,13 @@ class _ReplayRecorder:
             if not isinstance(part, str)
         }
         self._hands = sorted({hand for hand, _ in self._hand_links.values()})
-        # The gripper's finger pads, if the simulator reports their contacts. With pads, a
-        # gripper grasps an object only when both pads touch it. Without them, it grasps
-        # whatever its `GripperTouchingEvent` says it touches. The config lists one pair of
-        # pads, and the rule uses that pair for every gripper.
+        # The finger pads, if the simulator reports their contacts. With pads, a gripper
+        # grasps an object only when both of its pads touch it. Without them, it grasps
+        # whatever its `GripperTouchingEvent` says it touches.
         self._pads = frozenset(simulator.replay_finger_pads() if simulator is not None else ())
+        self._gripper_pads = _gripper_pads(
+            simulator.replay_finger_pads() if simulator is not None else (), self._grippers
+        )
         # The task's object for each object body in the episode's scene, set by `begin`.
         self._object_bodies: dict[str, str] = {}
         self._objects: frozenset[str] = frozenset()
@@ -304,8 +387,8 @@ class _ReplayRecorder:
         self._warned_unreadable = False
         self._grasped = {}
         self._commanded_shut = {}
-        self._base = self._base_pose(observation)
-        self._navigating = False
+        self._bases = self._base_poses(observation)
+        self._navigating = [False] * len(self._bases)
         self._succeeded = False
         self._previous = None
         self._touching = frozenset()
@@ -600,66 +683,79 @@ class _ReplayRecorder:
         return events
 
     def _navigating_events(self, observation: Observation) -> list[NavigatingEvent]:
-        """`NavigatingEvent` when the mobile base starts or stops navigating.
+        """`NavigatingEvent` when a mobile base starts or stops navigating.
 
-        The base navigates while it travels or turns faster than the thresholds above,
-        measured between this step's base pose and the last one's. A robot that reports
-        no base pose produces no event.
+        A base navigates while it travels or turns faster than the thresholds above,
+        measured between this step's base pose and the last one's. Each base of a robot
+        of several bases navigates on its own. A robot that reports no base pose produces
+        no event.
         """
-        base, previous = self._base_pose(observation), self._base
-        self._base = base
-        if base is None or previous is None:
+        bases, previous = self._base_poses(observation), self._bases
+        self._bases = bases
+        if not bases or len(previous) != len(bases):
             return []
         seconds = self._config.run.step_seconds
-        speed = float(np.linalg.norm(base[0] - previous[0])) / seconds
-        turn = (base[1] - previous[1] + np.pi) % (2 * np.pi) - np.pi
-        turning = float(abs(np.degrees(turn))) / seconds
-        navigating = speed > _NAVIGATING_SPEED or turning > _NAVIGATING_TURN
-        if navigating == self._navigating:
-            return []
-        self._navigating = navigating
-        return [NavigatingEvent(is_active=navigating)]
+        events: list[NavigatingEvent] = []
+        for index, (base, before) in enumerate(zip(bases, previous, strict=True)):
+            speed = float(np.linalg.norm(base[0] - before[0])) / seconds
+            turn = (base[1] - before[1] + np.pi) % (2 * np.pi) - np.pi
+            turning = float(abs(np.degrees(turn))) / seconds
+            navigating = speed > _NAVIGATING_SPEED or turning > _NAVIGATING_TURN
+            if navigating == self._navigating[index]:
+                continue
+            self._navigating[index] = navigating
+            name = str(index) if len(bases) > 1 else None
+            events.append(NavigatingEvent(is_active=navigating, base=name))
+        return events
 
-    def _base_pose(self, observation: Observation) -> tuple[np.ndarray, float] | None:
-        """The mobile base's position and heading, or None if the robot reports no base pose."""
+    def _base_poses(self, observation: Observation) -> list[tuple[np.ndarray, float]]:
+        """Each mobile base's position and heading, or none if the robot reports no base pose."""
         spec = self._config.spec.embodiment.proprioception.base_pose
         if spec is None:
-            return None
+            return []
         position, rotation, _ = ee_step_layout(spec.rotation, None)
-        values = self._state_values(observation, "base_pose", position + rotation)
-        try:
-            quaternion = np.asarray(
-                convert(values[position:].tolist(), spec.rotation, RotationFormat.QUATERNION)
-            )
-        except ValueError:
-            return values[:position], float("nan")
-        return values[:position], _yaw(quaternion)
+        per_base = position + rotation
+        values = self._state_values(observation, "base_pose", per_base * spec.arm_count)
+        poses: list[tuple[np.ndarray, float]] = []
+        for index in range(spec.arm_count):
+            base = values[index * per_base : (index + 1) * per_base]
+            try:
+                quaternion = np.asarray(
+                    convert(base[position:].tolist(), spec.rotation, RotationFormat.QUATERNION)
+                )
+            except ValueError:
+                poses.append((base[:position], float("nan")))
+                continue
+            poses.append((base[:position], _yaw(quaternion)))
+        return poses
 
-    def _pinched(self, pad_touches: frozenset[tuple[str, str]]) -> frozenset[str]:
-        """The names of the things that both finger pads touch.
+    def _pinched(self, pad_touches: frozenset[tuple[str, str]]) -> dict[str, frozenset[str]]:
+        """The names of the things that both finger pads of each gripper touch, by gripper.
 
         The result is empty when the simulator reports no finger pads.
         """
-        if not self._pads:
-            return frozenset()
-        return frozenset.intersection(
-            *(frozenset(thing for part, thing in pad_touches if part == pad) for pad in self._pads)
-        )
+        return {
+            gripper: frozenset.intersection(
+                *(frozenset(thing for part, thing in pad_touches if part == pad) for pad in pads)
+            )
+            for gripper, pads in self._gripper_pads.items()
+        }
 
     def _events_to_write(
         self,
         events: tuple[ManifoldEvent, ...],
         action: Any,
-        pinched: frozenset[str] = frozenset(),
+        pinched: Mapping[str, frozenset[str]] | None = None,
     ) -> list[ManifoldEvent]:
         """The fact events that changed, the other events, and `GraspedEvent`.
 
         This method writes a `FactEvent` on the first frame if it is active, and later
-        when its `is_active` changes. A gripper grasps an object while the policy tells it
-        to close and both of its finger pads touch the object, as `pinched` lists. When the
-        simulator reports no finger pads, a gripper grasps an object while the policy tells
-        it to close and its `GripperTouchingEvent` for the object is active. This method
-        writes a `GraspedEvent` each time a gripper starts or stops grasping an object.
+        when its `is_active` changes. A gripper grasps an object while the policy tells
+        it to close and both of its finger pads touch the object, as `pinched` lists by
+        gripper. When the simulator reports no finger pads, a gripper grasps an object
+        while the policy tells it to close and its `GripperTouchingEvent` for the object
+        is active. This method writes a `GraspedEvent` each time a gripper starts or
+        stops grasping an object.
 
         Raises:
             ValueError: If a gripper event names a gripper that the action and the hands
@@ -684,7 +780,11 @@ class _ReplayRecorder:
         for latest in self._latest.values():
             if not isinstance(latest, GripperTouchingEvent):
                 continue
-            held = latest.object in pinched if self._pads else latest.is_active
+            held = (
+                latest.object in (pinched or {}).get(latest.gripper, frozenset())
+                if self._pads
+                else latest.is_active
+            )
             grasped = held and self._commanded_shut.get(latest.gripper, False)
             recorded += self._grasp_change(latest.gripper, latest.object, grasped=grasped)
         return recorded
@@ -728,12 +828,13 @@ class _ReplayRecorder:
 
         An end effector command plots `ee_pos_x` to `ee_pos_z` and the rotation as
         `ee_rot_x` to `ee_rot_z`, or as `ee_rot/<i>` if the rotation has other than
-        three values. A joint command plots `joint_cmd/<i>`. Each gripper's command is
-        `gripper/<name>`.
+        three values. A joint command plots `joint_cmd/<i>`. Each arm after the first
+        adds its position to those names, such as `ee_pos_x_1`. A mobile base plots
+        `base_x`, `base_y` and `base_yaw`, and each base after the first adds its
+        position, such as `base_x_1`. A torso plots `torso/<i>`. Each gripper's command
+        is `gripper/<name>`.
         """
         every_value = self._action_values(action)
-        values = every_value[self._arm_slice]
-        space = self._arm
         scalars = [
             RerunScalar(
                 f"gripper/{gripper.name}",
@@ -743,29 +844,24 @@ class _ReplayRecorder:
             )
             for gripper in self._grippers
         ]
-        if isinstance(space, EEActionSpace):
-            position, rotation, _ = ee_step_layout(space.rotation, space.gripper)
-            scalars += [
-                RerunScalar(f"ee_pos_{axis}", RerunTab.ACTION, float(values[index]), RERUN_ARM_ROW)
-                for index, axis in enumerate("xyz")
-            ]
-            names = (
-                [f"ee_rot_{axis}" for axis in "xyz"]
-                if rotation == 3
-                else [f"ee_rot/{index}" for index in range(rotation)]
-            )
-            scalars += [
-                RerunScalar(
-                    name, RerunTab.ACTION, float(values[position + index]), RERUN_ROTATION_ROW
+        for arm, (space, where) in enumerate(self._arms):
+            scalars += _arm_command_scalars(space, every_value[where], _suffix(arm))
+        bases = 0
+        for space, where in self._bodies:
+            values = every_value[where]
+            if space.part is BodyPart.MOBILE_BASE:
+                names = (
+                    [f"base_{axis}" for axis in _BASE_AXES]
+                    if space.dof == len(_BASE_AXES)
+                    else [f"base/{index}" for index in range(space.dof)]
                 )
+                names = [f"{name}{_suffix(bases)}" for name in names]
+                bases += 1
+            else:
+                names = [f"{space.part}/{index}" for index in range(space.dof)]
+            scalars += [
+                RerunScalar(name, RerunTab.ACTION, float(values[index]), RERUN_ARM_ROW)
                 for index, name in enumerate(names)
-            ]
-        elif isinstance(space, JointActionSpace):
-            scalars += [
-                RerunScalar(
-                    f"joint_cmd/{index}", RerunTab.ACTION, float(values[index]), RERUN_ARM_ROW
-                )
-                for index in range(space.dof // space.arm_count)
             ]
         return scalars
 
@@ -798,7 +894,11 @@ class _ReplayRecorder:
     def _robot_scalars(
         self, observation: Observation, action: Any, ee: tuple[np.ndarray, np.ndarray] | None
     ) -> list[RerunScalar]:
-        """The scalars of the end effector, the gripper's fingers and the arm's tracking."""
+        """The scalars of the end effectors, the gripper's fingers and the arm's tracking.
+
+        Each arm after the first plots its end effector's position and rotation with its
+        position added to the names, such as `ee_pos_1`.
+        """
         scalars: list[RerunScalar] = []
         if ee is not None:
             position, quaternion = ee
@@ -808,9 +908,28 @@ class _ReplayRecorder:
             scalars += rerun_scalars(
                 "ee_angvel", RerunTab.ROBOT, self._angular_velocity(quaternion)
             )
+            for arm, (arm_position, arm_rotation) in enumerate(self._other_arms(observation), 1):
+                scalars += rerun_scalars(f"ee_pos{_suffix(arm)}", RerunTab.ROBOT, arm_position)
+                scalars += rerun_scalars(f"ee_rot{_suffix(arm)}", RerunTab.ROBOT, arm_rotation)
         scalars += rerun_scalars("gripper_qpos", RerunTab.ROBOT, self._fingers(observation))
         scalars += self._tracking_scalars(observation, action, ee)
         return scalars
+
+    def _other_arms(self, observation: Observation) -> list[tuple[np.ndarray, np.ndarray]]:
+        """The position and rotation, as declared, of each arm after the first."""
+        spec = self._config.spec.embodiment.proprioception.ee_pose
+        if spec is None or spec.arm_count == 1:
+            return []
+        position, rotation, _ = ee_step_layout(spec.rotation, None)
+        per_arm = spec.per_arm_length()
+        values = self._state_values(observation, "ee_pose", per_arm * spec.arm_count)
+        return [
+            (
+                values[arm * per_arm : arm * per_arm + position],
+                values[arm * per_arm + position : arm * per_arm + position + rotation],
+            )
+            for arm in range(1, spec.arm_count)
+        ]
 
     def _fingers(self, observation: Observation) -> np.ndarray:
         """The gripper values of the first arm in the observation, or an empty array."""

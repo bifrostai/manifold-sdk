@@ -280,11 +280,13 @@ class NavigatingEvent(_Event):
     """The mobile base started (`is_active`) or stopped navigating: travelling or turning.
 
     The base starts an episode still. A base still navigating when the episode ends gets
-    no closing event.
+    no closing event. `base` names the base by its position among the robot's bases, from
+    `"0"`, when the robot has more than one; it is None for a robot of one base.
     """
 
     event_type: Literal["navigating"] = "navigating"
     is_active: StrictBool
+    base: _Name | None = None
 
 
 class ObjectOccurrenceEvent(_Event):

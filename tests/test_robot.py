@@ -80,7 +80,7 @@ def test_a_mobile_robot_moves_its_base_then_its_arm_and_reports_the_base_pose():
     )
 
 
-def test_two_mobile_robots_read_each_base_and_arm_in_turn_and_report_no_base_pose():
+def test_two_mobile_robots_read_each_base_and_arm_in_turn_and_report_each_base_pose():
     robot = Robot(arm=GENESIS_FRANKA_ARM, end_effector=LEAP_HAND, base=MOBILE_BASE)
 
     embodiment = compose(robot, robot)
@@ -92,7 +92,16 @@ def test_two_mobile_robots_read_each_base_and_arm_in_turn_and_report_no_base_pos
     assert embodiment.proprioception == Proprioception(
         ee_pose=_POSE.model_copy(update={"arm_count": 2}),
         joint_pos=JointObservationSpec(dof=32, arm_count=2),
+        base_pose=_POSE.model_copy(update={"arm_count": 2}),
     )
+
+
+def test_compose_refuses_robots_of_which_only_some_have_a_mobile_base():
+    with pytest.raises(ValueError, match="different arms, grippers, hands or bases"):
+        compose(
+            Robot(arm=GENESIS_FRANKA_ARM, end_effector=LEAP_HAND, base=MOBILE_BASE),
+            Robot(arm=GENESIS_FRANKA_ARM, end_effector=LEAP_HAND),
+        )
 
 
 def test_a_held_arm_takes_no_values_and_still_reports_its_pose():
@@ -135,7 +144,7 @@ def test_compose_refuses_no_robots():
 
 
 def test_compose_refuses_robots_that_end_in_different_hands():
-    with pytest.raises(ValueError, match="different arms, grippers or hands"):
+    with pytest.raises(ValueError, match="different arms, grippers, hands or bases"):
         compose(
             Robot(arm=GENESIS_FRANKA_ARM, end_effector=LEAP_HAND),
             Robot(arm=GENESIS_FRANKA_ARM, end_effector=ALLEGRO_HAND),
@@ -150,7 +159,7 @@ def test_compose_refuses_robots_whose_arms_report_poses_differently():
         joints=None,
     )
 
-    with pytest.raises(ValueError, match="different arms, grippers or hands"):
+    with pytest.raises(ValueError, match="different arms, grippers, hands or bases"):
         compose(
             Robot(arm=GENESIS_FRANKA_ARM, end_effector=LEAP_HAND),
             Robot(arm=other_arm, end_effector=LEAP_HAND),

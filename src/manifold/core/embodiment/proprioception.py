@@ -104,8 +104,9 @@ class Proprioception(BaseModel):
 
     Set `ee_pose`, `joint_pos`, `base_pose`, `torso_pos`, or any combination. All may
     be left unset for a robot that reports no proprioception. `base_pose` is the pose
-    of a mobile robot's base, declared as a single-arm end-effector pose with no
-    gripper, in the frame that it is expressed in. `torso_pos` holds the joints
+    of each mobile base, declared as an end-effector pose with no gripper, in the frame
+    that it is expressed in. Its `arm_count` counts the bases, whose poses sit back to
+    back in the order of the action's base groups. `torso_pos` holds the joints
     between a mobile base and its arms, such as a lift, with no gripper. Each field's
     name is the key that its value travels under in `Observation.state`. Gripper
     finger state, when reported, is nested in the end-effector value
@@ -131,11 +132,11 @@ class Proprioception(BaseModel):
         return ("ee_pose", "base_pose")
 
     @model_validator(mode="after")
-    def _check_base_is_one_pose(self) -> Proprioception:
-        """Refuse a base pose with a gripper or more than one arm: it is one pose."""
+    def _check_base_has_no_gripper(self) -> Proprioception:
+        """Refuse a base pose with a gripper: each base reports a pose only."""
         base = self.base_pose
-        if base is not None and (base.gripper is not None or base.arm_count != 1):
-            raise ValueError("base_pose is one pose: no gripper, one arm")
+        if base is not None and base.gripper is not None:
+            raise ValueError("base_pose reports a pose for each base, with no gripper")
         return self
 
     @model_validator(mode="after")

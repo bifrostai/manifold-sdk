@@ -131,7 +131,12 @@ class DynamicFrameRebaseAdapter(ObservationAdapter):
             raise KeyError(
                 f"DynamicFrameRebaseAdapter needs a {self.base_pose_channel!r} state channel"
             )
-        base = _homogeneous(observation.state[self.base_pose_channel], self._declared_base(spec))
+        bases = self._bases(observation.state[self.base_pose_channel], self._declared_base(spec))
+        if len(bases) not in (1, ee_pose.arm_count):
+            raise ValueError(
+                f"{len(bases)} base poses cannot rebase {ee_pose.arm_count} arms: give one "
+                "base, or one for each arm"
+            )
 
         values = [float(v) for v in observation.state["ee_pose"]]
         # The loop below reads exactly `arm_count` arms. If the value is longer than
@@ -143,11 +148,11 @@ class DynamicFrameRebaseAdapter(ObservationAdapter):
         # single arm, only arm 0 would be transformed, and the other arms would pass
         # through untouched. The two arms of the robot would then disagree.
         per_arm = ee_pose.per_arm_length()
-        # Both arms are rebased against the same base pose. The base_pose channel
-        # gives the position of the robot, and not the position of a single arm.
-        inverse_base = np.linalg.inv(base)
+        # A single base pose places every arm, as the base of a robot with two arms
+        # does. With a base for each arm, each arm is rebased against its own robot's.
         reencoded: list[float] = []
         for arm in range(ee_pose.arm_count):
+            inverse_base = np.linalg.inv(bases[arm if len(bases) > 1 else 0])
             arm_values = values[arm * per_arm : (arm + 1) * per_arm]
             ee = np.eye(4, dtype=np.float64)
             ee[:3, :3] = to_matrix(arm_values[pos_len : pos_len + rot_len], ee_pose.rotation)
@@ -164,6 +169,24 @@ class DynamicFrameRebaseAdapter(ObservationAdapter):
         # itself) unchanged; only ee_pose is rebased.
         state = {**observation.state, "ee_pose": np.asarray(reencoded, dtype=np.float32)}
         return replace(observation, state=state)
+
+    @staticmethod
+    def _bases(value: Any, spec: EEObservationSpec | None) -> list[np.ndarray]:
+        """Each base's pose as a 4x4 matrix, in the order of the declared bases."""
+        if spec is None or spec.arm_count == 1:
+            return [_homogeneous(value, spec)]
+        array = np.asarray(value, dtype=np.float64).reshape(-1)
+        if array.size != spec.expected_length():
+            raise ValueError(
+                f"base_pose is declared as {spec.expected_length()} floats "
+                f"({spec.arm_count} bases), got {array.size}"
+            )
+        one = spec.model_copy(update={"arm_count": 1})
+        per_base = one.expected_length()
+        return [
+            _homogeneous(array[index * per_base : (index + 1) * per_base], one)
+            for index in range(spec.arm_count)
+        ]
 
     @staticmethod
     def _spec(source: BaseModel) -> ObservationSpace:
