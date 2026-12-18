@@ -74,12 +74,18 @@ class StepResult:
     a reader is a `NoteEvent`. A replay records a fact when its `is_active` changes, and
     records other events when they arrive. A benchmark that reports nothing passes an
     empty tuple.
+
+    `instruction` is the episode's instruction from this step on, for a benchmark whose
+    instruction changes during an episode, such as a task that names its next target
+    once the current one is done. The Client puts it on this observation and each later
+    one. None keeps the episode's current instruction.
     """
 
     observation: Observation
     success: bool
     done: bool
     events: tuple[ManifoldEvent, ...]
+    instruction: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,7 +95,8 @@ class ResetResult:
     `observation` is the episode's first observation, which the Client sends to the
     policy. `instruction` is the episode's language instruction, or None for a
     benchmark without instructions. The Client puts the instruction on each observation
-    of the episode, so the hooks leave it out of their observations.
+    of the episode, until a `StepResult` gives another, so the hooks leave it out of
+    their observations.
 
     `task_id` is the benchmark's own identifier for the episode's task. The Client
     writes it to the episode record and to each live view frame. The policy does not

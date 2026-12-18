@@ -251,12 +251,12 @@ class _ClientRunningEpisode:
     """An episode in progress on an env.
 
     `logger` is the episode's logger, which the hooks get at each step. `instruction` is
-    the instruction that the reset returned. The Client puts it on each observation of
-    the episode. `initialization_sec` is the time from the reset to the policy's first
-    action. It is None until that action arrives. `max_steps` is the step limit of the
-    episode: the limit of its task, or else the limit in the config. `embodiment` is the
-    name of the episode's embodiment, and `policy` is that embodiment's connection on the
-    episode's env.
+    the instruction that the reset returned, or the latest that a step returned. The
+    Client puts it on each observation of the episode. `initialization_sec` is the time
+    from the reset to the policy's first action. It is None until that action arrives.
+    `max_steps` is the step limit of the episode: the limit of its task, or else the
+    limit in the config. `embodiment` is the name of the episode's embodiment, and
+    `policy` is that embodiment's connection on the episode's env.
     """
 
     episode_idx: int
@@ -385,6 +385,8 @@ class Client:
                     if episode.initialization_sec is None:
                         episode.initialization_sec = (answered - episode.started_at).total_seconds()
                     episode.steps += 1
+                    if result.instruction is not None:
+                        episode.instruction = result.instruction
                     episode.observation = replace(
                         result.observation, instruction=episode.instruction
                     )
