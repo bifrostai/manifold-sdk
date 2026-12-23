@@ -699,6 +699,32 @@ def test_the_client_puts_the_reset_instruction_on_each_observation(tmp_path, mon
     assert sent == ["lift the toy"] * 3
 
 
+def test_a_step_that_returns_an_instruction_changes_it_for_the_later_observations(
+    tmp_path, monkeypatch
+):
+    sent: list[str | None] = []
+    hooks = _single_hooks()
+    on_step = hooks.on_step
+
+    def step(config, env, task_config, action, logger):
+        result = on_step(config, env, task_config, action, logger)
+        if action.values[0] == 1:
+            return dataclasses.replace(result, instruction="find the cup")
+        return result
+
+    hooks.on_step = step
+
+    class _InstructionPolicy(_Policy):
+        def infer(self, observation: Observation) -> Action:
+            sent.append(observation.instruction)
+            return super().infer(observation)
+
+    session = _Session(_task(tmp_path, (0,)))
+    _run_client(_config({"type": "single"}), hooks, session, monkeypatch, _InstructionPolicy)
+    # The second step returns the new instruction, and the episode takes 3 steps.
+    assert sent == ["lift the toy", "find the cup", "find the cup"]
+
+
 def test_a_message_that_the_hooks_log_is_written_once_in_an_episode(tmp_path, monkeypatch, caplog):
     hooks = _single_hooks()
     on_step = hooks.on_step

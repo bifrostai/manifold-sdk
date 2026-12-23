@@ -63,24 +63,29 @@ class _HooksLogger(logging.LoggerAdapter[logging.Logger]):
 class StepResult:
     """The result of a step of an env with an action.
 
-    `observation` is the next observation, which the Client sends to the policy.
-    `success` is true when the step solved the task. `done` is true when the episode
-    ended for another reason, such as a truncation or a termination without success.
-    Either flag ends the episode, and the episode record stores `success`.
+    Either `success` or `done` ends the episode, and the episode record stores `success`.
 
-    `events` contains what upstream reports after the step, as Manifold events. Each
-    goal check is a fact, such as `OnEvent(object="bowl", reference="plate",
-    is_active=True)`. Its `is_active` states whether the fact is true. Each message for
-    a reader is a `NoteEvent`. A replay records a fact when its `is_active` changes, and
-    records other events when they arrive. A benchmark that reports nothing passes an
-    empty tuple.
-
-    `void` is true when the simulator, not the policy, spoiled the episode, such as when
-    the physics failed. The episode ends without a record, and the Client runs it again
-    from a new reset, whose replay replaces this one. The hooks choose what the new
-    reset loads, such as another of the task's layouts, and they stop voiding the
-    episode when they have nothing else to load. A task fails when its voided episodes
-    outnumber its episodes.
+    Attributes:
+        observation: The next observation, which the Client sends to the policy.
+        success: True when the step solved the task.
+        done: True when the episode ended for another reason, such as a truncation or a
+            termination without success.
+        events: What upstream reports after the step, as Manifold events. Each goal check
+            is a fact, such as `OnEvent(object="bowl", reference="plate", is_active=True)`,
+            whose `is_active` states whether the fact is true. Each message for a reader
+            is a `NoteEvent`. A replay records a fact when its `is_active` changes, and
+            records other events when they arrive. A benchmark that reports nothing
+            passes an empty tuple.
+        void: True when the simulator, not the policy, spoiled the episode, such as when
+            the physics failed. The episode ends without a record, and the Client runs it
+            again from a new reset, whose replay replaces this one. The hooks choose what
+            the new reset loads, such as another of the task's layouts, and they stop
+            voiding the episode when they have nothing else to load. A task fails when its
+            voided episodes outnumber its episodes.
+        instruction: The episode's instruction from this step on, for a benchmark whose
+            instruction changes during an episode, such as a task that names its next
+            target once the current one is done. The Client puts it on this observation
+            and each later one. None keeps the episode's current instruction.
     """
 
     observation: Observation
@@ -88,36 +93,38 @@ class StepResult:
     done: bool
     events: tuple[ManifoldEvent, ...]
     void: bool = False
+    instruction: str | None = None
 
 
 @dataclass(frozen=True)
 class ResetResult:
     """The result of a reset of an env for an episode.
 
-    `observation` is the episode's first observation, which the Client sends to the
-    policy. `instruction` is the episode's language instruction, or None for a
-    benchmark without instructions. The Client puts the instruction on each observation
-    of the episode, so the hooks leave it out of their observations.
-
-    `task_id` is the benchmark's own identifier for the episode's task. The Client
-    writes it to the episode record and to each live view frame. The policy does not
-    receive it.
-
-    `attributes` labels the episode for result tables, such as
-    `{"category": "camera", "difficulty": "3"}`. The replay's `EpisodeStartedEvent` and
-    the episode record contain them. A benchmark without labels passes an empty dict.
-    `events` contains what upstream reports at the start of the episode, in the same
-    form as `StepResult.events`.
-
-    `max_steps` is the step limit of the episode's task, for a benchmark whose tasks
-    have different limits, such as 280 steps in a suite and 520 in another. Such a
-    benchmark sets `config.run.max_steps` to null. The Client raises an error if both
-    the hooks and the config set a limit. A benchmark whose tasks use the config's
-    limit passes None.
-
-    `embodiment` is the name of the episode's embodiment, one of `spec.embodiments`. It
-    is None for a spec of one robot. The Client runs the episode on that embodiment's
-    policy connection, and adds the name to `attributes` under `embodiment`.
+    Attributes:
+        observation: The episode's first observation, which the Client sends to the
+            policy.
+        instruction: The episode's language instruction, or None for a benchmark without
+            instructions. The Client puts the instruction on each observation of the
+            episode, until a `StepResult` gives another, so the hooks leave it out of
+            their observations.
+        task_id: The benchmark's own identifier for the episode's task. The Client writes
+            it to the episode record and to each live view frame. The policy does not
+            receive it.
+        attributes: Labels of the episode for result tables, such as
+            `{"category": "camera", "difficulty": "3"}`. The replay's
+            `EpisodeStartedEvent` and the episode record contain them. A benchmark
+            without labels passes an empty dict.
+        events: What upstream reports at the start of the episode, in the same form as
+            `StepResult.events`.
+        max_steps: The step limit of the episode's task, for a benchmark whose tasks have
+            different limits, such as 280 steps in a suite and 520 in another. Such a
+            benchmark sets `config.run.max_steps` to null. The Client raises an error if
+            both the hooks and the config set a limit. A benchmark whose tasks use the
+            config's limit passes None.
+        embodiment: The name of the episode's embodiment, one of `spec.embodiments`. It
+            is None for a spec of one robot. The Client runs the episode on that
+            embodiment's policy connection, and adds the name to `attributes` under
+            `embodiment`.
 
     Raises:
         ValueError: If `attributes` holds the key `embodiment`, which the Client sets.
